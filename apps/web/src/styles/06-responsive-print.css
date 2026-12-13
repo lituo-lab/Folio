@@ -1,0 +1,128 @@
+/* Print styles */
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  .sidebar,
+  .sidebar-shell,
+  .mobile-sidebar-backdrop,
+  .top-bar,
+  .right-rail,
+  .folio-top-formatbar,
+  .table-quick-bar,
+  .table-floating-bar,
+  .table-read-actions,
+  .in-doc-search-panel,
+  .slash-menu,
+  .selection-bubble,
+  .scroll-top-anchor,
+  .footnote-popover,
+  .footnote-tooltip,
+  .drawio-modal-backdrop,
+  .lightbox-backdrop,
+  .modal-backdrop,
+  .search-modal,
+  .error-banner,
+  .offline-banner,
+  .recovery-banner,
+  .toast-banner,
+  .folio-trailing-caret-overlay,
+  .folio-delete-armed-overlay,
+  .upload-progress-card,
+  .link-hover-popover,
+  .sidebar-context-menu,
+  .editor-context-menu {
+    display: none !important;
+  }
+
+  .folio-shell,
+  .main-stage,
+  .content-grid {
+    display: block !important;
+    grid-template-columns: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
+  .editor-pane {
+    display: block !important;
+    height: auto !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  .paper-container,
+  .editor-pane > .paper-container,
+  .editor-pane > .paper-container > .editor-surface {
+    display: block !important;
+    height: auto !important;
+    max-width: none !important;
+    margin: 0 !important;
+    overflow: visible !important;
+  }
+
+  .folio-prosemirror .ProseMirror {
+    font-size: 12pt;
+    line-height: 1.6;
+    color: #111827 !important;
+    background: transparent !important;
+  }
+
+  .doc-title-input {
+    font-size: 20pt;
+    color: #111827 !important;
+    border: none;
+    -webkit-appearance: none;
+  }
+
+  .folio-prosemirror .ProseMirror th,
+  .folio-prosemirror .ProseMirror td,
+  .folio-prosemirror .ProseMirror p,
+  .folio-prosemirror .ProseMirror li,
+  .folio-prosemirror .ProseMirror h1,
+  .folio-prosemirror .ProseMirror h2,
+  .folio-prosemirror .ProseMirror h3,
+  .folio-prosemirror .ProseMirror h4 {
+    color: #111827 !important;
+  }
+}
+
+
+@media print {
+  .sidebar-resize-handle,
+  .sidebar-edge-toggle,
+  .left-toc-rail,
+  .left-toc-floating {
+    display: none !important;
+  }
+}
+
+
+/* Mobile touch-target accessibility (<= 900px) */
+@media (max-width: 900px) {
+  .top-bar {
+    height: 48px;
+    padding: 0 10px;
+  }
+  .top-bar .folio-icon-btn,
+  .top-bar .mode-switch-btn {
+    min-width: 36px;
+    min-height: 36px;
+    height: 36px;
+  }
+  .tree-row {
+    min-height: 36px;
+    height: auto;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+  .sidebar-quick-item {
+    min-height: 36px;
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "folio",
+  "private": true,
+  "version": "0.1.0",
+  "description": "File-first self-hosted collaborative engineering wiki",
+  "scripts": {
+    "dev": "pnpm --parallel --stream -r dev",
+    "dev:server": "pnpm --filter @folio/server dev",
+    "dev:web": "pnpm --filter @folio/web dev",
+    "start": "node apps/server/dist/index.js",
+    "cli": "node scripts/folio-cli.mjs",
+    "cleanup:assets": "node scripts/cleanup-orphan-assets.mjs",
+    "build": "pnpm --filter @folio/shared build && pnpm --filter @folio/server build && pnpm --filter @folio/web build",
+    "typecheck": "pnpm -r typecheck",
+    "test:unit": "node --test scripts/unit-core.mjs",
+    "test:m1": "node scripts/tests/m1-storage-collab.mjs",
+    "test:m2": "node scripts/tests/m2-editor-blocks.mjs",
+    "test:m3": "node scripts/tests/m3-media-drawio.mjs",
+    "test:m4": "node scripts/tests/m4-auth-spaces-acl.mjs",
+    "test:m5": "node scripts/tests/m5-nav-search-comments.mjs",
+    "test:m6": "node scripts/tests/m6-css-consistency.mjs",
+    "test:m7": "node scripts/tests/m7-deploy-stress.mjs",
+    "test:e2e": "node scripts/e2e-reliability.mjs",
+    "test:all": "pnpm typecheck && pnpm test:unit && pnpm test:m1 && pnpm test:m2 && pnpm test:m3 && pnpm test:m4 && pnpm test:m5 && pnpm test:m6 && pnpm test:m7 && pnpm test:e2e"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}

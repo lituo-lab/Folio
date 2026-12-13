@@ -1,0 +1,30 @@
+services:
+  folio:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: folio-wiki
+    restart: unless-stopped
+    ports:
+      - "4310:4310"
+    environment:
+      - FOLIO_HOST=0.0.0.0
+      - FOLIO_PORT=4310
+      - FOLIO_WORKSPACE=/data/workspace
+    volumes:
+      - ./workspace:/data/workspace
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4310/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # 可选：内网离线自托管 DrawIO 画板（部署到局域网或自建服务器时取消注释，
+  # 并在前端构建前设置 VITE_DRAWIO_URL=http://<服务器IP>:8088/?embed=1&ui=atlas&spin=1&proto=json&lang=zh）
+  # drawio:
+  #   image: jgraph/drawio:latest
+  #   container_name: folio-drawio
+  #   restart: unless-stopped
+  #   ports:
+  #     - "8088:8080"
