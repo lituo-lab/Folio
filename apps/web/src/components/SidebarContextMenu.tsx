@@ -108,22 +108,26 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
             <span>
               {contextMenu.doc.visibility === "private"
                 ? "仅自己可见"
-                : contextMenu.doc.visibility === "public"
-                  ? "全员可读"
-                  : "团队可编辑"}
+                : contextMenu.doc.visibility === "workspace-read"
+                  ? "团队只读"
+                  : contextMenu.doc.visibility === "public"
+                    ? "公开可读"
+                    : "团队可编辑"}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              const target = contextMenu.doc;
-              onClose();
-              onCreate(target.id);
-            }}
-          >
-            <Plus size={12} />
-            <span>新建子文档</span>
-          </button>
+          {contextMenu.doc.canEdit !== false && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = contextMenu.doc;
+                onClose();
+                onCreate(target.id);
+              }}
+            >
+              <Plus size={12} />
+              <span>新建子文档</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -135,28 +139,32 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
             <Copy size={12} />
             <span>复制文档副本</span>
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              const target = contextMenu.doc;
-              onClose();
-              onTriggerImportMarkdown(target.id);
-            }}
-          >
-            <FileUp size={12} />
-            <span>导入 .md 为子文档</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const target = contextMenu.doc;
-              onClose();
-              onStartRename(target.id);
-            }}
-          >
-            <Pencil size={12} />
-            <span>重命名</span>
-          </button>
+          {contextMenu.doc.canEdit !== false && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = contextMenu.doc;
+                onClose();
+                onTriggerImportMarkdown(target.id);
+              }}
+            >
+              <FileUp size={12} />
+              <span>导入 .md 为子文档</span>
+            </button>
+          )}
+          {contextMenu.doc.canEdit !== false && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = contextMenu.doc;
+                onClose();
+                onStartRename(target.id);
+              }}
+            >
+              <Pencil size={12} />
+              <span>重命名</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

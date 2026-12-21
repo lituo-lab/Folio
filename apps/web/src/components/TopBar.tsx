@@ -1,11 +1,15 @@
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Bell,
+  Check,
   CheckCircle2,
   ChevronRight,
   CloudOff,
   Download,
   Eye,
   History,
+  Home,
   Keyboard,
   ListTree,
   Maximize2,
@@ -19,9 +23,10 @@ import {
   Search,
   Share2,
   Star,
-  Trash2
+  Trash2,
+  X
 } from "lucide-react";
-import type { DocumentRecord } from "@folio/shared";
+import type { DocumentRecord, PermissionRequestItem, PermissionRequestRole } from "@folio/shared";
 import type { FavoriteDocEntry } from "./SearchModal";
 
 export type SaveStatusKind =
@@ -34,6 +39,7 @@ export type SaveStatusKind =
   | "conflict";
 
 interface TopBarProps {
+  activeView: "home" | "doc" | "denied";
   activeDoc: DocumentRecord | null;
   titleDraft: string;
   spaceDisplayName: string;
@@ -54,7 +60,15 @@ interface TopBarProps {
   openCommentCount: number;
   moreMenuOpen: boolean;
   isFavorite: boolean;
+  pendingApprovals: PermissionRequestItem[];
   onToggleLeftSidebar: () => void;
+  onOpenSpaceHome: () => void;
+  onFocusCollabPeer: (clientId: number) => void;
+  onResolveApproval: (
+    requestId: string,
+    action: "approve" | "reject",
+    role?: PermissionRequestRole
+  ) => Promise<void>;
   onSelectDoc: (docId: string) => void;
   onCopyDocLink: (docNumber: number) => void;
   onChangeMode: (mode: "edit" | "read") => void;
@@ -75,6 +89,7 @@ interface TopBarProps {
 
 export function TopBar(props: TopBarProps) {
   const {
+    activeView,
     activeDoc,
     titleDraft,
     spaceDisplayName,
@@ -94,7 +109,11 @@ export function TopBar(props: TopBarProps) {
     openCommentCount,
     moreMenuOpen,
     isFavorite,
+    pendingApprovals,
     onToggleLeftSidebar,
+    onOpenSpaceHome,
+    onFocusCollabPeer,
+    onResolveApproval,
     onSelectDoc,
     onCopyDocLink,
     onChangeMode,
@@ -111,6 +130,22 @@ export function TopBar(props: TopBarProps) {
     onOpenShortcuts,
     onDeleteDoc
   } = props;
+
+  const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const [roleOverrides, setRoleOverrides] = useState<Record<string, PermissionRequestRole>>({});
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const approvalsAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!approvalsOpen) return;
+    const onDown = (event: MouseEvent) => {
+      if (!approvalsAnchorRef.current?.contains(event.target as Node)) {
+        setApprovalsOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [approvalsOpen]);
 
   const showSavePill =
     Boolean(activeDoc) &&
@@ -129,7 +164,17 @@ export function TopBar(props: TopBarProps) {
         >
           {leftSidebarOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
         </button>
-        {activeDoc ? (
+        {activeView === "home" ? (
+          <>
+            <span className="doc-num-pill space-home-pill" data-tip="当前正在浏览空间主页">
+              <Home size={11} />
+              <span>空间主页</span>
+            </span>
+            <nav className="breadcrumb-trail" aria-label="空间路径">
+              <span className="breadcrumb-current">{spaceDisplayName}</span>
+            </nav>
+          </>
+        ) : activeDoc ? (
           <>
             <button
               type="button"
@@ -140,7 +185,14 @@ export function TopBar(props: TopBarProps) {
               #{activeDoc.meta.docNumber}
             </button>
             <nav className="breadcrumb-trail" aria-label="文档路径">
-              <span className="breadcrumb-space">{spaceDisplayName}</span>
+              <button
+                type="button"
+                className="breadcrumb-space breadcrumb-link"
+                onClick={onOpenSpaceHome}
+                title="返回空间主页"
+              >
+                {spaceDisplayName}
+              </button>
               {breadcrumbItems.length > 0 ? (
                 breadcrumbItems.map((crumb, idx) => {
                   const isLast = idx === breadcrumbItems.length - 1;
@@ -170,7 +222,7 @@ export function TopBar(props: TopBarProps) {
             </nav>
           </>
         ) : (
-          <span className="doc-id-pill">未选择文档</span>
+          <span className="doc-id-pill">{activeView === "denied" ? "暂无访问权限" : "未选择文档"}</span>
         )}
       </div>
       <div className="top-bar-actions">
@@ -178,10 +230,16 @@ export function TopBar(props: TopBarProps) {
           <div className="collab-cluster">
             <div className="collab-peers" aria-label="当前在线协作者">
               {visiblePeers.slice(0, 5).map((peer) => (
-                <span
+                <button
                   key={`${peer.clientId}-${peer.name}`}
-                  className={`collab-peer-chip ${peer.isSelf ? "is-self" : ""}`}
-                  data-tip={`${peer.name}${peer.isSelf ? "（当前窗口）" : " · 在线协同中"}`}
+                  type="button"
+                  className={`collab-peer-chip ${peer.isSelf ? "is-self" : "is-clickable"}`}
+                  data-tip={`${peer.name}${peer.isSelf ? "（当前窗口）" : " · 点击定位到对方光标"}`}
+                  onClick={() => {
+                    if (!peer.isSelf) {
+                      onFocusCollabPeer(peer.clientId);
+                    }
+                  }}
                 >
                   <span
                     className="collab-peer-avatar"
@@ -190,7 +248,7 @@ export function TopBar(props: TopBarProps) {
                     {peer.name.slice(0, 1)}
                   </span>
                   <span className="collab-peer-name">{peer.name}</span>
-                </span>
+                </button>
               ))}
               {visiblePeers.length > 5 && (
                 <span className="collab-peer-more">+{visiblePeers.length - 5}</span>
@@ -283,6 +341,117 @@ export function TopBar(props: TopBarProps) {
         >
           <Search size={14} />
         </button>
+        {pendingApprovals.length > 0 && (
+          <div className="topbar-approvals-anchor" ref={approvalsAnchorRef}>
+            <button
+              type="button"
+              className={`folio-icon-btn ${approvalsOpen ? "active" : ""}`}
+              data-tip={`待审批权限申请 (${pendingApprovals.length})`}
+              aria-label="权限申请待办"
+              onClick={() => setApprovalsOpen((prev) => !prev)}
+            >
+              <Bell size={14} />
+              <span className="icon-badge alert">{pendingApprovals.length}</span>
+            </button>
+            {approvalsOpen && (
+              <div className="approvals-popover" role="dialog" aria-label="待审批权限申请">
+                <div className="approvals-popover-head">
+                  <span>权限申请待办 ({pendingApprovals.length})</span>
+                  <button
+                    type="button"
+                    className="folio-mini-btn"
+                    onClick={() => setApprovalsOpen(false)}
+                    aria-label="关闭"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+                <div className="approvals-popover-list">
+                  {pendingApprovals.map((req) => {
+                    const selectedRole = roleOverrides[req.id] ?? req.requestedRole;
+                    const busy = resolvingId === req.id;
+                    return (
+                      <div key={req.id} className="approval-item">
+                        <div className="approval-item-top">
+                          <span
+                            className="approval-avatar"
+                            style={{ backgroundColor: req.requesterColor || "#467cf3" }}
+                          >
+                            {req.requesterName.slice(0, 1)}
+                          </span>
+                          <div className="approval-meta">
+                            <div className="approval-title-line">
+                              <strong>{req.requesterName}</strong> 申请访问{" "}
+                              <button
+                                type="button"
+                                className="approval-doc-link"
+                                onClick={() => {
+                                  setApprovalsOpen(false);
+                                  onSelectDoc(req.docId);
+                                }}
+                              >
+                                #{req.docNumber} {req.docTitle || "文档"}
+                              </button>
+                            </div>
+                            {req.reason && <div className="approval-reason">「{req.reason}」</div>}
+                          </div>
+                        </div>
+                        <div className="approval-actions">
+                          <select
+                            className="approval-role-select"
+                            value={selectedRole}
+                            disabled={busy}
+                            onChange={(e) =>
+                              setRoleOverrides((prev) => ({
+                                ...prev,
+                                [req.id]: e.target.value as PermissionRequestRole
+                              }))
+                            }
+                          >
+                            <option value="viewer">仅阅读</option>
+                            <option value="commenter">可评论</option>
+                            <option value="editor">可编辑</option>
+                          </select>
+                          <button
+                            type="button"
+                            className="popover-btn ghost"
+                            disabled={busy}
+                            onClick={async () => {
+                              setResolvingId(req.id);
+                              try {
+                                await onResolveApproval(req.id, "reject");
+                              } finally {
+                                setResolvingId(null);
+                              }
+                            }}
+                          >
+                            拒绝
+                          </button>
+                          <button
+                            type="button"
+                            className="popover-btn primary"
+                            disabled={busy}
+                            onClick={async () => {
+                              setResolvingId(req.id);
+                              try {
+                                await onResolveApproval(req.id, "approve", selectedRole);
+                              } finally {
+                                setResolvingId(null);
+                              }
+                            }}
+                          >
+                            <Check size={12} />
+                            <span>同意</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         {activeDoc && (
           <button
             type="button"

@@ -27,6 +27,8 @@ export interface DocumentShareConfig {
 
 export type EffectiveDocRole = "admin" | "editor" | "commenter" | "viewer" | "none";
 
+export type DocumentVisibility = "private" | "workspace-read" | "workspace" | "public";
+
 export interface DocumentMeta {
   id: string;
   docNumber: number;
@@ -37,7 +39,8 @@ export interface DocumentMeta {
   createdAt: string;
   updatedAt: string;
   ownerId: string;
-  visibility: "private" | "workspace" | "public";
+  updatedBy?: string;
+  visibility: DocumentVisibility;
   acl: DocumentAclEntry[];
   share: DocumentShareConfig;
 }
@@ -84,8 +87,9 @@ export interface TreeItemSummary {
   spaceOwnerId: string;
   title: string;
   tags?: string[];
-  visibility?: "private" | "workspace" | "public";
+  visibility?: DocumentVisibility;
   shareEnabled?: boolean;
+  canEdit?: boolean;
   updatedAt: string;
   children: TreeItemSummary[];
 }
@@ -125,6 +129,64 @@ export interface UserProfile {
   color: string;
   createdAt: string;
   mustChangePassword?: boolean;
+  visibleDocCount?: number;
+}
+
+export interface SpaceHomeMeta {
+  userId: string;
+  subtitle?: string;
+  pinnedDocIds: string[];
+  updatedAt: string;
+}
+
+export interface SpaceHomeDocSummary {
+  id: string;
+  docNumber: number;
+  spaceOwnerId: string;
+  title: string;
+  visibility: DocumentVisibility;
+  updatedAt: string;
+  parentTitle?: string;
+}
+
+export interface SpaceHomePayload {
+  owner: UserProfile;
+  canEditHome: boolean;
+  meta: SpaceHomeMeta;
+  content: ProseMirrorNode;
+  markdown: string;
+  pinnedDocs: SpaceHomeDocSummary[];
+  recentDocs: SpaceHomeDocSummary[];
+  visibleTree: TreeItemSummary[];
+  visibleDocCount: number;
+}
+
+export type PermissionRequestRole = "viewer" | "commenter" | "editor";
+
+export interface PermissionRequestItem {
+  id: string;
+  docId: string;
+  docNumber: number;
+  docTitle?: string;
+  spaceOwnerId: string;
+  ownerId: string;
+  requesterId: string;
+  requesterName: string;
+  requesterColor?: string;
+  requestedRole: PermissionRequestRole;
+  reason: string;
+  status: "pending" | "approved" | "rejected";
+  resolvedBy?: string;
+  resolvedAt?: string;
+  createdAt: string;
+}
+
+export interface DocAccessDeniedInfo {
+  docId: string;
+  docNumber: number;
+  spaceOwnerId: string;
+  ownerDisplayName: string;
+  myRequest?: PermissionRequestItem | null;
 }
 
 export interface PublicSharePayload {

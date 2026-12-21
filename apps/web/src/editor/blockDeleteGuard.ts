@@ -303,9 +303,12 @@ export function focusRightOfBlockAtPoint(view: EditorView, clientX: number, clie
       : blockEl;
     const rect = visualEl.getBoundingClientRect();
     const wrapRect = blockEl.getBoundingClientRect();
-    const withinY =
-      clientY >= Math.min(rect.top, wrapRect.top) - 6 &&
-      clientY <= Math.max(rect.bottom, wrapRect.bottom) + 6;
+    const isTableBlock =
+      blockEl.classList.contains("tableWrapper") || blockEl.tagName === "TABLE";
+    const withinY = isTableBlock
+      ? clientY >= rect.top - 6 && clientY <= rect.bottom + 6
+      : clientY >= Math.min(rect.top, wrapRect.top) - 6 &&
+        clientY <= Math.max(rect.bottom, wrapRect.bottom) + 6;
     const isMathBlock = blockEl.classList.contains("folio-math-block");
     const isCodeBlock = blockEl.classList.contains("folio-code-block");
     const mathInk = isMathBlock ? measureMathInkRect(blockEl) : null;

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
-import Table from "@tiptap/extension-table";
 import TableRow from "@tiptap/extension-table-row";
 import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
@@ -27,7 +26,13 @@ import {
   resolveCommentAnchors,
   type CommentAnchorStatus
 } from "../editor/commentHighlights";
-import { FolioTableCell, FolioTableColumnLock, FolioTableHeader } from "../editor/tableExtensions";
+import {
+  clearTableResizeHandle,
+  FolioTable,
+  FolioTableCell,
+  FolioTableColumnLock,
+  FolioTableHeader
+} from "../editor/tableExtensions";
 import { FolioBlockDeleteGuard } from "../editor/blockDeleteGuard";
 import {
   createDocLinkSuggestionExtension,
@@ -72,6 +77,7 @@ export interface FolioEditorHandle {
   scrollToHeadingSlug: (slug: string) => boolean;
   jumpToSearchText: (query: string) => boolean;
   scrollToCommentThread: (threadId: string) => void;
+  scrollToCollabPeer: (clientId: number) => void;
   pickImage: () => void;
   pickVideo: () => void;
   pickFile: () => void;
@@ -107,7 +113,7 @@ interface FolioEditorProps {
   onNotice?: (message: string) => void;
   onContentChange: (
     content: ProseMirrorNode,
-    meta: { collabMode: boolean; collabSynced: boolean }
+    meta: { collabMode: boolean; collabSynced: boolean; isLocalEdit?: boolean }
   ) => void;
   onOutlineChange: (outline: OutlineItem[]) => void;
   onEditorReady?: (editor: Editor | null) => void;
@@ -208,6 +214,13 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
   const [footnotes, setFootnotes] = useState<FootnoteSummary[]>([]);
   const [activeFootnoteId, setActiveFootnoteId] = useState<string | null>(null);
   const [relationsDocContent, setRelationsDocContent] = useState<ProseMirrorNode>(initialContent);
+  const [hoverHeadingAnchor, setHoverHeadingAnchor] = useState<{
+    top: number;
+    left: number;
+    slug: string;
+    title: string;
+  } | null>(null);
+  const hideHeadingAnchorTimerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
@@ -561,9 +574,9 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
             rel: "noopener noreferrer"
           }
         }),
-        // FolioTableColumnLock 必须排在 Table 之前，确保拖拽前先锁定各列宽且不抢占拖拽事件
+        // FolioTableColumnLock 必须排在 FolioTable 之前，确保拖拽前先锁定各列宽且不抢占拖拽事件
         FolioTableColumnLock,
-        Table.configure({
+        FolioTable.configure({
           resizable: true,
           renderWrapper: true,
           handleWidth: 8,
@@ -775,7 +788,8 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
           if (!isCollabSync || activeEditor.isEditable) {
             onContentChangeRef.current(latestJson, {
               collabMode: collabEnabledRef.current,
-              collabSynced: collabEnabledRef.current ? collabReadyRef.current : true
+              collabSynced: collabEnabledRef.current ? collabReadyRef.current : true,
+              isLocalEdit: !isCollabSync
             });
           }
           const { headings, footnotes: nextFootnotes } = extractDocMetadata(activeEditor);
@@ -883,6 +897,9 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
       return;
     }
     editor.setEditable(mode === "edit");
+    if (mode === "read") {
+      clearTableResizeHandle(editor);
+    }
     setSelectionBubble((prev) => ({ ...prev, open: false }));
     if (mode === "edit" && !editor.isDestroyed) {
       const activeTag = document.activeElement?.tagName;
@@ -1174,6 +1191,22 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
           return;
         }
       },
+      scrollToCollabPeer: (clientId: number) => {
+        if (!collabBundle || !editor || editor.isDestroyed) return;
+        const state = collabBundle.provider.awareness.getStates().get(clientId) as
+          | { user?: { name?: string }; cursor?: { head?: unknown } }
+          | undefined;
+        const peerName = state?.user?.name || "协作者";
+        const labels = Array.from(
+          editor.view.dom.querySelectorAll<HTMLElement>(".collaboration-cursor__label")
+        );
+        const matchLabel = labels.find((el) => el.textContent?.trim() === peerName);
+        if (matchLabel) {
+          matchLabel.scrollIntoView({ behavior: "smooth", block: "center" });
+          return;
+        }
+        onNoticeRef.current?.(`${peerName} 当前未在正文中定位光标`);
+      },
       pickImage: () => fileInputRef.current?.click(),
       pickVideo: () => videoInputRef.current?.click(),
       pickFile: () => attachmentInputRef.current?.click(),
@@ -1211,6 +1244,60 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
     }),
     [editor, collabBundle, insertFootnote, insertDrawio]
   );
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || mode !== "read") {
+      setHoverHeadingAnchor(null);
+      return;
+    }
+    const domRoot = editor.view.dom;
+    const clearTimer = () => {
+      if (hideHeadingAnchorTimerRef.current !== null) {
+        window.clearTimeout(hideHeadingAnchorTimerRef.current);
+        hideHeadingAnchorTimerRef.current = null;
+      }
+    };
+    const computeSlug = (targetHeading: HTMLElement): string => {
+      const headings = Array.from(domRoot.querySelectorAll<HTMLElement>("h1, h2, h3, h4"));
+      const counts = new Map<string, number>();
+      for (const h of headings) {
+        const text = (h.textContent || "").trim();
+        const base = slugifyHeading(text) || "section";
+        const idx = counts.get(base) ?? 0;
+        counts.set(base, idx + 1);
+        const slug = idx === 0 ? base : `${base}-${idx + 1}`;
+        if (h === targetHeading) return slug;
+      }
+      return slugifyHeading((targetHeading.textContent || "").trim()) || "section";
+    };
+    const onMouseOver = (event: MouseEvent) => {
+      const heading = (event.target as HTMLElement | null)?.closest<HTMLElement>("h1, h2, h3, h4");
+      if (!heading || !domRoot.contains(heading)) return;
+      clearTimer();
+      const rect = heading.getBoundingClientRect();
+      setHoverHeadingAnchor({
+        top: rect.top + rect.height / 2,
+        left: Math.max(12, rect.left - 24),
+        slug: computeSlug(heading),
+        title: (heading.textContent || "").trim()
+      });
+    };
+    const onMouseOut = (event: MouseEvent) => {
+      const related = event.relatedTarget as HTMLElement | null;
+      if (related?.closest("h1, h2, h3, h4") || related?.closest(".heading-anchor-copy")) {
+        return;
+      }
+      clearTimer();
+      hideHeadingAnchorTimerRef.current = window.setTimeout(() => setHoverHeadingAnchor(null), 160);
+    };
+    domRoot.addEventListener("mouseover", onMouseOver);
+    domRoot.addEventListener("mouseout", onMouseOut);
+    return () => {
+      clearTimer();
+      domRoot.removeEventListener("mouseover", onMouseOver);
+      domRoot.removeEventListener("mouseout", onMouseOut);
+    };
+  }, [editor, mode]);
 
   const handleUpdateFootnote = (pos: number, nextContent: string) => {
     if (!editor) {
@@ -1273,6 +1360,35 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
         open={inDocSearchOpen}
         onClose={() => setInDocSearchOpen(false)}
       />
+
+      {hoverHeadingAnchor && mode === "read" && docNumber > 0 && (
+        <button
+          type="button"
+          className="heading-anchor-copy"
+          style={{ top: `${hoverHeadingAnchor.top}px`, left: `${hoverHeadingAnchor.left}px` }}
+          title={`复制章节链接：${hoverHeadingAnchor.title}`}
+          aria-label="复制章节链接"
+          onMouseEnter={() => {
+            if (hideHeadingAnchorTimerRef.current !== null) {
+              window.clearTimeout(hideHeadingAnchorTimerRef.current);
+              hideHeadingAnchorTimerRef.current = null;
+            }
+          }}
+          onMouseLeave={() => {
+            hideHeadingAnchorTimerRef.current = window.setTimeout(() => setHoverHeadingAnchor(null), 160);
+          }}
+          onClick={() => {
+            const url = `${window.location.origin}/w/${docNumber}#${encodeURIComponent(hoverHeadingAnchor.slug)}`;
+            void copyTextWithFallback(url).then((ok) => {
+              if (ok) {
+                onNoticeRef.current?.(`已复制章节链接 #${hoverHeadingAnchor.slug}`);
+              }
+            });
+          }}
+        >
+          #
+        </button>
+      )}
 
       <TableFloatingBar
         editor={editor}

@@ -171,8 +171,16 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ServerHttpContext)
     if (!user) {
       return reply.code(401).send({ error: "请先登录" });
     }
-    const items = await store.listUsers();
-    return { items };
+    const [items, visibleCounts] = await Promise.all([
+      store.listUsers(),
+      store.getVisibleDocCountsBySpace(user)
+    ]);
+    return {
+      items: items.map((item) => ({
+        ...item,
+        visibleDocCount: visibleCounts.get(item.id) ?? 0
+      }))
+    };
   });
 
   app.post<{
@@ -277,13 +285,23 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ServerHttpContext)
     }
   });
 
-  const buildUserFavoriteEntries = async (actor: import("@folio/shared").UserProfile) => {
-    const rawRows = authDb.listUserDocIds(actor.id, "favorite", 50);
-    const entries: Array<{ id: string; title: string; docNumber: number; spaceOwnerId: string }> = [];
+  const buildUserListEntries = async (
+    actor: import("@folio/shared").UserProfile,
+    kind: "favorite" | "recent",
+    limit: number
+  ) => {
+    const rawRows = authDb.listUserDocIds(actor.id, kind, limit);
+    const entries: Array<{
+      id: string;
+      title: string;
+      docNumber: number;
+      spaceOwnerId: string;
+      updatedAt?: string;
+    }> = [];
     for (const row of rawRows) {
       const rawMeta = await store.readRawMeta(row.docId);
       if (!rawMeta) {
-        authDb.removeUserDocItem(actor.id, "favorite", row.docId);
+        authDb.removeUserDocItem(actor.id, kind, row.docId);
         continue;
       }
       const role = AuthDatabase.resolveEffectiveRole(actor, rawMeta);
@@ -294,7 +312,8 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ServerHttpContext)
         id: rawMeta.id,
         title: rawMeta.title,
         docNumber: rawMeta.docNumber,
-        spaceOwnerId: rawMeta.spaceOwnerId
+        spaceOwnerId: rawMeta.spaceOwnerId,
+        updatedAt: row.updatedAt
       });
     }
     return entries;
@@ -303,7 +322,11 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ServerHttpContext)
   app.get("/api/me/lists", async (request, reply) => {
     const actor = await resolveRequestUser(request);
     if (!actor) return reply.code(401).send({ error: "请先登录" });
-    return { favorites: await buildUserFavoriteEntries(actor) };
+    const [favorites, recents] = await Promise.all([
+      buildUserListEntries(actor, "favorite", 50),
+      buildUserListEntries(actor, "recent", 20)
+    ]);
+    return { favorites, recents };
   });
 
   app.post<{ Params: { docId: string } }>("/api/me/favorites/:docId", async (request, reply) => {
@@ -314,13 +337,31 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ServerHttpContext)
       return reply.code(404).send({ error: "文档不存在或无权限" });
     }
     authDb.upsertUserDocItem(actor.id, "favorite", rawMeta.id);
-    return { ok: true, favorites: await buildUserFavoriteEntries(actor) };
+    return { ok: true, favorites: await buildUserListEntries(actor, "favorite", 50) };
   });
 
   app.delete<{ Params: { docId: string } }>("/api/me/favorites/:docId", async (request, reply) => {
     const actor = await resolveRequestUser(request);
     if (!actor) return reply.code(401).send({ error: "请先登录" });
     authDb.removeUserDocItem(actor.id, "favorite", request.params.docId);
-    return { ok: true, favorites: await buildUserFavoriteEntries(actor) };
+    return { ok: true, favorites: await buildUserListEntries(actor, "favorite", 50) };
+  });
+
+  app.post<{ Params: { docId: string } }>("/api/me/recent/:docId", async (request, reply) => {
+    const actor = await resolveRequestUser(request);
+    if (!actor) return reply.code(401).send({ error: "请先登录" });
+    const rawMeta = await store.readRawMeta(request.params.docId);
+    if (!rawMeta || !AuthDatabase.hasRole(AuthDatabase.resolveEffectiveRole(actor, rawMeta), "viewer")) {
+      return reply.code(404).send({ error: "文档不存在或无权限" });
+    }
+    authDb.upsertUserDocItem(actor.id, "recent", rawMeta.id, 24);
+    return { ok: true, recents: await buildUserListEntries(actor, "recent", 20) };
+  });
+
+  app.delete("/api/me/recent", async (request, reply) => {
+    const actor = await resolveRequestUser(request);
+    if (!actor) return reply.code(401).send({ error: "请先登录" });
+    authDb.clearUserDocList(actor.id, "recent");
+    return { ok: true, recents: [] };
   });
 }

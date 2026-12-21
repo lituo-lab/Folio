@@ -15,8 +15,12 @@ import {
   type DocumentMeta,
   type DocumentRecord,
   type DocumentShareConfig,
+  type DocumentVisibility,
   type ProseMirrorNode,
   type SearchResultItem,
+  type SpaceHomeDocSummary,
+  type SpaceHomeMeta,
+  type SpaceHomePayload,
   type TrashDocSummary,
   type TreeItemSummary,
   type TreeNode,
@@ -33,6 +37,16 @@ import {
 } from "./treeUtils.js";
 
 const VALID_DOC_ID = /^[a-zA-Z0-9_-]{3,64}$/;
+const RESERVED_USERNAMES = new Set([
+  "w",
+  "share",
+  "api",
+  "collab",
+  "assets",
+  "trash",
+  "login",
+  "register"
+]);
 
 export class RevisionConflictError extends Error {
   readonly currentRevision: number;
@@ -489,6 +503,9 @@ export class WorkspaceStore {
       if (!VALID_USER_ID.test(username)) {
         throw new Error("用户名需由 2-48 位字母、数字、下划线或连字符组成");
       }
+      if (RESERVED_USERNAMES.has(username)) {
+        throw new Error(`用户名 ${username} 为系统保留路径，请换一个`);
+      }
       const users = await this.listUsers();
       if (users.some((item) => item.id === username || item.username === username)) {
         throw new Error(`用户已存在：${username}`);
@@ -612,6 +629,20 @@ export class WorkspaceStore {
     return pairs;
   }
 
+  async getVisibleDocCountsBySpace(viewerUser: UserProfile): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    const entries = await readdir(this.docsDir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !VALID_DOC_ID.test(entry.name)) continue;
+      const meta = await this.readRawMeta(entry.name).catch(() => null);
+      if (!meta) continue;
+      if (AuthDatabase.resolveEffectiveRole(viewerUser, meta) === "none") continue;
+      const spaceId = meta.spaceOwnerId || meta.ownerId;
+      counts.set(spaceId, (counts.get(spaceId) ?? 0) + 1);
+    }
+    return counts;
+  }
+
   async getTreeSummary(spaceOwnerId?: string, viewerUser?: UserProfile | null): Promise<TreeItemSummary[]> {
     const ownerId = await this.resolveDefaultOwnerId(spaceOwnerId);
     const tree = await this.readUserTree(ownerId);
@@ -621,11 +652,15 @@ export class WorkspaceStore {
         try {
           const meta = await this.readMeta(node.id);
           const hydratedChildren = await hydrate(node.children);
+          let canEdit = true;
           if (viewerUser !== undefined) {
             const role = AuthDatabase.resolveEffectiveRole(viewerUser, meta);
-            if (role === "none" && hydratedChildren.length === 0) {
+            if (role === "none") {
+              // 父文档无权访问时，直接把有权限的子文档提升到上层展示，避免泄露父标题或产生 403 死节点
+              summaries.push(...hydratedChildren);
               continue;
             }
+            canEdit = AuthDatabase.hasRole(role, "editor");
           }
           summaries.push({
             id: meta.id,
@@ -635,6 +670,7 @@ export class WorkspaceStore {
             tags: meta.tags ?? [],
             visibility: meta.visibility,
             shareEnabled: Boolean(meta.share?.enabled),
+            canEdit,
             updatedAt: meta.updatedAt,
             children: hydratedChildren
           });
@@ -661,7 +697,10 @@ export class WorkspaceStore {
           continue;
         }
         const hasExplicitAcl = (meta.acl ?? []).some((e) => e.principalId === viewerUser.id);
-        const isTeamVisible = meta.visibility === "workspace" || meta.visibility === "public";
+        const isTeamVisible =
+          meta.visibility === "workspace" ||
+          meta.visibility === "workspace-read" ||
+          meta.visibility === "public";
         if (!hasExplicitAcl && !isTeamVisible) {
           continue;
         }
@@ -675,6 +714,7 @@ export class WorkspaceStore {
           tags: meta.tags ?? [],
           visibility: meta.visibility,
           shareEnabled: Boolean(meta.share?.enabled),
+          canEdit: AuthDatabase.hasRole(role, "editor"),
           updatedAt: meta.updatedAt,
           children: []
         });
@@ -685,18 +725,194 @@ export class WorkspaceStore {
     return shared.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
+  private getSpaceHomePaths(userId: string) {
+    this.assertUserId(userId);
+    const dir = path.join(this.usersDir, userId);
+    return {
+      dir,
+      metaPath: path.join(dir, "home-meta.json"),
+      docPath: path.join(dir, "home.json"),
+      mdPath: path.join(dir, "home.md")
+    };
+  }
+
+  private createDefaultSpaceHomeContent(owner: UserProfile): ProseMirrorNode {
+    const isPublic = owner.spaceType === "public";
+    return {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: isPublic
+                ? "这里是团队公共知识库主页。放置团队规范、架构沉淀、常用文档导航与重要公告。"
+                : `欢迎来到 ${owner.displayName} 的知识空间主页。点击右上角「编辑主页」可自由编写空间导读、项目索引、表格或架构图。`
+            }
+          ]
+        }
+      ]
+    };
+  }
+
+  private flattenTreeForHome(
+    nodes: TreeItemSummary[],
+    parentTitle?: string
+  ): SpaceHomeDocSummary[] {
+    const out: SpaceHomeDocSummary[] = [];
+    for (const node of nodes) {
+      out.push({
+        id: node.id,
+        docNumber: node.docNumber,
+        spaceOwnerId: node.spaceOwnerId,
+        title: node.title,
+        visibility: node.visibility ?? "private",
+        updatedAt: node.updatedAt,
+        ...(parentTitle ? { parentTitle } : {})
+      });
+      if (node.children.length > 0) {
+        out.push(...this.flattenTreeForHome(node.children, node.title));
+      }
+    }
+    return out;
+  }
+
+  async getSpaceHome(
+    spaceOwnerId: string,
+    viewerUser: UserProfile
+  ): Promise<{ payload: SpaceHomePayload | null; forbidden?: boolean }> {
+    const users = await this.listUsers();
+    const owner = users.find((u) => u.id === spaceOwnerId || u.username === spaceOwnerId);
+    if (!owner) {
+      return { payload: null };
+    }
+    const visibleTree = await this.getTreeSummary(owner.id, viewerUser);
+    const flatVisible = this.flattenTreeForHome(visibleTree);
+    const isSelfOrAdmin = viewerUser.role === "admin" || viewerUser.id === owner.id;
+    const isPublic = owner.spaceType === "public";
+    if (!isSelfOrAdmin && !isPublic && flatVisible.length === 0) {
+      return { payload: null, forbidden: true };
+    }
+
+    const { metaPath, docPath, mdPath } = this.getSpaceHomePaths(owner.id);
+    const defaultMeta: SpaceHomeMeta = {
+      userId: owner.id,
+      subtitle: isPublic ? "团队共享沉淀 · 全员共建" : `@${owner.username} 的个人知识空间`,
+      pinnedDocIds: [],
+      updatedAt: owner.createdAt
+    };
+    let homeMeta = defaultMeta;
+    if (existsSync(metaPath)) {
+      try {
+        homeMeta = { ...defaultMeta, ...(JSON.parse(await readFile(metaPath, "utf8")) as SpaceHomeMeta) };
+      } catch {
+        homeMeta = defaultMeta;
+      }
+    }
+    let homeContent = this.createDefaultSpaceHomeContent(owner);
+    if (existsSync(docPath)) {
+      try {
+        homeContent = JSON.parse(await readFile(docPath, "utf8")) as ProseMirrorNode;
+      } catch {
+        homeContent = this.createDefaultSpaceHomeContent(owner);
+      }
+    }
+    const homeMarkdown = existsSync(mdPath)
+      ? await readFile(mdPath, "utf8").catch(() => serializeDocToMarkdown(`${owner.displayName} 的空间`, homeContent))
+      : serializeDocToMarkdown(`${owner.displayName} 的空间`, homeContent);
+
+    const byId = new Map(flatVisible.map((item) => [item.id, item]));
+    const pinnedDocs = (homeMeta.pinnedDocIds ?? [])
+      .map((id) => byId.get(id))
+      .filter((item): item is SpaceHomeDocSummary => Boolean(item));
+    const recentDocs = [...flatVisible]
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, 8);
+
+    return {
+      payload: {
+        owner,
+        canEditHome: isSelfOrAdmin || isPublic,
+        meta: homeMeta,
+        content: homeContent,
+        markdown: homeMarkdown,
+        pinnedDocs,
+        recentDocs,
+        visibleTree,
+        visibleDocCount: flatVisible.length
+      }
+    };
+  }
+
+  async updateSpaceHome(
+    spaceOwnerId: string,
+    viewerUser: UserProfile,
+    patch: {
+      subtitle?: string;
+      pinnedDocIds?: string[];
+      content?: ProseMirrorNode;
+    }
+  ): Promise<SpaceHomePayload | null> {
+    const users = await this.listUsers();
+    const owner = users.find((u) => u.id === spaceOwnerId || u.username === spaceOwnerId);
+    if (!owner) return null;
+
+    await this.withLock(`home:${owner.id}`, async () => {
+      const { dir, metaPath, docPath, mdPath } = this.getSpaceHomePaths(owner.id);
+      await mkdir(dir, { recursive: true });
+      const existingMeta: SpaceHomeMeta = existsSync(metaPath)
+        ? (JSON.parse(await readFile(metaPath, "utf8")) as SpaceHomeMeta)
+        : {
+            userId: owner.id,
+            subtitle:
+              owner.spaceType === "public"
+                ? "团队共享沉淀 · 全员共建"
+                : `@${owner.username} 的个人知识空间`,
+            pinnedDocIds: [],
+            updatedAt: new Date().toISOString()
+          };
+      const existingContent: ProseMirrorNode = existsSync(docPath)
+        ? (JSON.parse(await readFile(docPath, "utf8")) as ProseMirrorNode)
+        : this.createDefaultSpaceHomeContent(owner);
+
+      const nextMeta: SpaceHomeMeta = {
+        userId: owner.id,
+        subtitle:
+          patch.subtitle !== undefined
+            ? patch.subtitle.trim().slice(0, 120)
+            : existingMeta.subtitle,
+        pinnedDocIds:
+          patch.pinnedDocIds !== undefined
+            ? Array.from(new Set(patch.pinnedDocIds.filter((id) => VALID_DOC_ID.test(id)))).slice(0, 12)
+            : existingMeta.pinnedDocIds ?? [],
+        updatedAt: new Date().toISOString()
+      };
+      const nextContent = patch.content ?? existingContent;
+      const nextMarkdown = serializeDocToMarkdown(`${owner.displayName} 的空间`, nextContent);
+
+      await this.writeJsonAtomic(metaPath, nextMeta);
+      await this.writeJsonAtomic(docPath, nextContent);
+      await this.writeTextAtomic(mdPath, nextMarkdown);
+    });
+
+    const refreshed = await this.getSpaceHome(owner.id, viewerUser);
+    return refreshed.payload;
+  }
+
   async createDocument(input: {
     title?: string;
     parentId?: string | null;
     spaceOwnerId?: string;
     ownerId?: string;
-    visibility?: "private" | "workspace" | "public";
+    visibility?: DocumentVisibility;
+    acl?: DocumentAclEntry[];
     content?: ProseMirrorNode;
   }): Promise<DocumentRecord> {
     const spaceOwnerId = await this.resolveDefaultOwnerId(input.spaceOwnerId);
     const ownerId = input.ownerId || spaceOwnerId;
     const spaceProfile = (await this.listUsers()).find((u) => u.id === spaceOwnerId);
-    const defaultVisibility: "private" | "workspace" | "public" =
+    const defaultVisibility: DocumentVisibility =
       spaceProfile?.spaceType === "public" ? "workspace" : "private";
     const parentId = input.parentId ?? null;
 
@@ -716,8 +932,9 @@ export class WorkspaceStore {
       createdAt: now,
       updatedAt: now,
       ownerId,
+      updatedBy: ownerId,
       visibility: input.visibility ?? defaultVisibility,
-      acl: [],
+      acl: input.acl ? [...input.acl] : [],
       share: { enabled: false, allowComment: false }
     };
 
@@ -856,7 +1073,7 @@ export class WorkspaceStore {
   async updatePermissions(
     docId: string,
     patch: {
-      visibility?: "private" | "workspace" | "public";
+      visibility?: DocumentVisibility;
       acl?: DocumentAclEntry[];
       share?: Partial<DocumentShareConfig> & { password?: string | null };
     }
@@ -922,6 +1139,7 @@ export class WorkspaceStore {
       title?: string;
       tags?: string[];
       content?: ProseMirrorNode;
+      updatedBy?: string;
       baseRevision?: number;
       force?: boolean;
     }
@@ -969,7 +1187,8 @@ export class WorkspaceStore {
         title: nextTitle,
         tags: nextTags,
         revision: currentRevision + 1,
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date().toISOString(),
+        updatedBy: patch.updatedBy ?? rawMeta.updatedBy ?? rawMeta.ownerId
       };
       const nextMarkdown = serializeDocToMarkdown(nextTitle, nextContent);
 

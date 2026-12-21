@@ -149,6 +149,152 @@ async function main() {
     assert((await api(baseUrl, `/api/docs/${docId}/permissions`, { method: "PATCH", body: JSON.stringify({ visibility: "public" }) }, bobToken)).status === 403, "editor cannot change permissions");
     assert((await api(baseUrl, `/api/docs/${docId}`, { method: "DELETE" }, bobToken)).status === 403, "editor cannot delete");
 
+    // Visibility: workspace-read (logged-in member can GET, cannot PUT; unauthenticated cannot GET)
+    const wsReadDoc = (
+      await api(baseUrl, "/api/docs", { method: "POST", body: JSON.stringify({ title: "团队全员只读规范" }) }, adminToken)
+    ).json;
+    await api(
+      baseUrl,
+      `/api/docs/${wsReadDoc.meta.id}/permissions`,
+      { method: "PATCH", body: JSON.stringify({ visibility: "workspace-read", acl: [] }) },
+      adminToken
+    );
+    assert((await api(baseUrl, `/api/docs/${wsReadDoc.meta.id}`, {}, charlieToken)).status === 200, "workspace-read allows logged-in member GET");
+    assert((await api(baseUrl, `/api/docs/${wsReadDoc.meta.id}`, { method: "PUT", body: JSON.stringify({ title: "hack" }) }, charlieToken)).status === 403, "workspace-read blocks member PUT");
+    assert((await api(baseUrl, `/api/docs/${wsReadDoc.meta.id}`)).status === 401, "workspace-read requires login");
+
+    // Parent private + child shared: tree promotes child without leaking parent title, and applyToChildren cascades ACL
+    const hiddenParent = (
+      await api(baseUrl, "/api/docs", { method: "POST", body: JSON.stringify({ title: "PRIVATE_PARENT_NO_LEAK" }) }, adminToken)
+    ).json;
+    const sharedChild = (
+      await api(
+        baseUrl,
+        "/api/docs",
+        { method: "POST", body: JSON.stringify({ title: "SHARED_CHILD_PROMOTED", parentId: hiddenParent.meta.id }) },
+        adminToken
+      )
+    ).json;
+    await api(
+      baseUrl,
+      `/api/docs/${sharedChild.meta.id}/permissions`,
+      { method: "PATCH", body: JSON.stringify({ visibility: "private", acl: [{ principalId: "bob", role: "viewer" }] }) },
+      adminToken
+    );
+    const bobViewAdminTree = await api(baseUrl, "/api/tree?owner=admin", {}, bobToken);
+    assert(bobViewAdminTree.status === 200, "bob can fetch filtered tree of admin space");
+    const bobAdminTreeJson = JSON.stringify(bobViewAdminTree.json.items || []);
+    assert(!bobAdminTreeJson.includes("PRIVATE_PARENT_NO_LEAK"), `private parent leaked in tree: ${bobAdminTreeJson}`);
+    assert(bobAdminTreeJson.includes("SHARED_CHILD_PROMOTED"), `shared child should be promoted: ${bobAdminTreeJson}`);
+
+    // applyToChildren cascade test
+    await api(
+      baseUrl,
+      `/api/docs/${hiddenParent.meta.id}/permissions`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          visibility: "workspace-read",
+          acl: [{ principalId: "charlie", role: "viewer" }],
+          applyToChildren: true
+        })
+      },
+      adminToken
+    );
+    assert((await api(baseUrl, `/api/docs/${sharedChild.meta.id}`, {}, charlieToken)).status === 200, "applyToChildren should grant charlie access to child");
+    // Restore hiddenParent & sharedChild back to private for subsequent checks (charlie has 0 docs visible to bob, etc.)
+    await api(
+      baseUrl,
+      `/api/docs/${hiddenParent.meta.id}/permissions`,
+      { method: "PATCH", body: JSON.stringify({ visibility: "private", acl: [], applyToChildren: true }) },
+      adminToken
+    );
+
+    // Space home & visibleDocCount + recents API check
+    const usersAsBob = await api(baseUrl, "/api/users", {}, bobToken);
+    assert(usersAsBob.status === 200, "bob can list users");
+    const adminProfile = usersAsBob.json.items.find((u) => u.id === "admin");
+    const charlieProfile = usersAsBob.json.items.find((u) => u.id === "charlie");
+    assert((adminProfile?.visibleDocCount ?? 0) >= 1, "bob should see admin has >= 1 visible doc");
+    assert((charlieProfile?.visibleDocCount ?? 0) === 0, "bob should see charlie has 0 visible docs");
+    assert((await api(baseUrl, "/api/spaces/admin/home", {}, bobToken)).status === 200, "bob can open admin space home when >=1 doc visible");
+    assert((await api(baseUrl, "/api/spaces/charlie/home", {}, bobToken)).status === 403, "bob cannot open charlie space home with 0 visible docs");
+
+    await api(baseUrl, `/api/me/recent/${docId}`, { method: "POST" }, bobToken);
+    const bobLists = await api(baseUrl, "/api/me/lists", {}, bobToken);
+    assert((bobLists.json.recents || []).some((r) => r.id === docId), "recent visit persisted");
+
+    // Permission request flow: 403 ACCESS_DENIED without title leak -> submit -> list -> approve -> GET 200
+    const bobDeniedGet = await api(baseUrl, `/api/docs/${hiddenParent.meta.id}`, {}, bobToken);
+    assert(bobDeniedGet.status === 403, `private doc must return 403, got ${bobDeniedGet.status}`);
+    assert(bobDeniedGet.json.code === "ACCESS_DENIED", `expected ACCESS_DENIED code`);
+    assert(
+      !JSON.stringify(bobDeniedGet.json).includes("PRIVATE_PARENT_NO_LEAK"),
+      "403 denied payload must not leak doc title"
+    );
+    assert(bobDeniedGet.json.denied?.docNumber === hiddenParent.meta.docNumber, "denied info includes docNumber");
+
+    const reqSubmit = await api(
+      baseUrl,
+      `/api/docs/${hiddenParent.meta.id}/permission-requests`,
+      { method: "POST", body: JSON.stringify({ requestedRole: "commenter", reason: "需要协同审阅" }) },
+      bobToken
+    );
+    assert(reqSubmit.status === 201, `permission request submit expected 201, got ${reqSubmit.status}`);
+    const requestId = reqSubmit.json.request?.id;
+    assert(requestId, "permission request id returned");
+
+    // Re-checking 403 shows myRequest pending
+    const bobDeniedAfterReq = await api(baseUrl, `/api/docs/${hiddenParent.meta.id}`, {}, bobToken);
+    assert(bobDeniedAfterReq.json.denied?.myRequest?.id === requestId, "403 includes pending myRequest");
+
+    // Admin sees request in global inbox & per-doc list
+    const adminInbox = await api(baseUrl, "/api/permission-requests", {}, adminToken);
+    assert(adminInbox.status === 200 && adminInbox.json.items.some((r) => r.id === requestId), "admin inbox includes request");
+    const docInbox = await api(baseUrl, `/api/docs/${hiddenParent.meta.id}/permission-requests`, {}, adminToken);
+    assert(docInbox.status === 200 && docInbox.json.items.some((r) => r.id === requestId), "doc inbox includes request");
+
+    // Non-manager cannot resolve
+    const charlieResolve = await api(
+      baseUrl,
+      `/api/permission-requests/${requestId}/resolve`,
+      { method: "POST", body: JSON.stringify({ action: "approve" }) },
+      charlieToken
+    );
+    assert(charlieResolve.status === 403, "unauthorized user cannot resolve permission request");
+
+    // Admin approves with role override to editor
+    const resolveApprove = await api(
+      baseUrl,
+      `/api/permission-requests/${requestId}/resolve`,
+      { method: "POST", body: JSON.stringify({ action: "approve", role: "editor" }) },
+      adminToken
+    );
+    assert(resolveApprove.status === 200, `resolve approve expected 200, got ${resolveApprove.status}`);
+    const bobAfterApprove = await api(baseUrl, `/api/docs/${hiddenParent.meta.id}`, {}, bobToken);
+    assert(bobAfterApprove.status === 200, "approved requester can read doc");
+    assert(bobAfterApprove.json.effectiveRole === "editor", "approved role override applied");
+    assert(bobAfterApprove.json.meta.updatedBy === "admin", "initial owner tracked as updatedBy");
+
+    // Non-owner edit updates updatedBy while preserving ownerId
+    const bobEditRes = await api(
+      baseUrl,
+      `/api/docs/${hiddenParent.meta.id}`,
+      { method: "PUT", body: JSON.stringify({ title: "PRIVATE_PARENT_EDITED_BY_BOB", force: true }) },
+      bobToken
+    );
+    assert(bobEditRes.status === 200, "approved bob can edit doc");
+    assert(bobEditRes.json.meta.ownerId === "admin", "ownerId must remain admin");
+    assert(bobEditRes.json.meta.updatedBy === "bob", "updatedBy must record non-owner editor bob");
+
+    // Reset hiddenParent back to private without bob so subsequent charlie/bob checks remain clean
+    await api(
+      baseUrl,
+      `/api/docs/${hiddenParent.meta.id}/permissions`,
+      { method: "PATCH", body: JSON.stringify({ visibility: "private", acl: [] }) },
+      adminToken
+    );
+
     // 3. Move leak protection + cycle protection
     const moveRes = await api(
       baseUrl,
@@ -289,9 +435,9 @@ async function main() {
           spaces.includes("public") &&
             spaces.includes("bob") &&
             spaces.includes("__shared__") &&
-            !spaces.includes("admin") &&
+            spaces.includes("admin") &&
             !spaces.includes("charlie"),
-          `bob space switcher leak: ${JSON.stringify(spaces)}`
+          `bob space switcher filter mismatch: ${JSON.stringify(spaces)}`
         );
         // Switch to "与我共享" and verify ACL-shared doc appears
         await page.selectOption(".space-select", "__shared__");

@@ -48,6 +48,7 @@ interface RoomEntry {
   persistChain: Promise<void>;
   hasClientUpdate: boolean;
   destroyed: boolean;
+  lastEditorId: string;
   lastEditorName: string;
 }
 
@@ -55,6 +56,7 @@ export interface CollabPersistPayload {
   docId: string;
   title?: string;
   content: ProseMirrorNode;
+  editorId?: string;
   editorName: string;
 }
 
@@ -173,6 +175,7 @@ export class CollabHub {
         persistChain: Promise.resolve(),
         hasClientUpdate: false,
         destroyed: false,
+        lastEditorId: "",
         lastEditorName: "Folio"
       };
 
@@ -225,6 +228,7 @@ export class CollabHub {
             ? room.sockets.get(origin as CollabSocket)
             : undefined;
         if (originMeta) {
+          room.lastEditorId = originMeta.userId;
           room.lastEditorName = originMeta.displayName;
         }
         room.hasClientUpdate = true;
@@ -327,6 +331,7 @@ export class CollabHub {
               docId: room.docId,
               title: syncedTitle,
               content: authoritativeContent,
+              editorId: room.lastEditorId || undefined,
               editorName: room.lastEditorName
             });
           }

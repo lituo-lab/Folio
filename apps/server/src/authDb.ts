@@ -1,7 +1,14 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { DocumentAclEntry, DocumentMeta, EffectiveDocRole, UserProfile } from "@folio/shared";
+import type {
+  DocumentAclEntry,
+  DocumentMeta,
+  EffectiveDocRole,
+  PermissionRequestItem,
+  PermissionRequestRole,
+  UserProfile
+} from "@folio/shared";
 
 const RAW_SESSION_DAYS = Number(process.env.FOLIO_SESSION_DAYS || 14);
 export const SESSION_TTL_DAYS =
@@ -112,10 +119,27 @@ export class AuthDatabase {
         updated_at TEXT NOT NULL,
         PRIMARY KEY (user_id, kind, doc_id)
       );
+      CREATE TABLE IF NOT EXISTS permission_requests (
+        id TEXT PRIMARY KEY,
+        doc_id TEXT NOT NULL,
+        doc_number INTEGER NOT NULL,
+        space_owner_id TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        requester_id TEXT NOT NULL,
+        requester_name TEXT NOT NULL,
+        requested_role TEXT NOT NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending',
+        resolved_by TEXT,
+        resolved_at TEXT,
+        created_at TEXT NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
       CREATE INDEX IF NOT EXISTS idx_share_doc ON share_index(doc_id);
       CREATE INDEX IF NOT EXISTS idx_search_space ON search_index(space_owner_id);
       CREATE INDEX IF NOT EXISTS idx_user_doc_lists_lookup ON user_doc_lists(user_id, kind, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_perm_req_doc_status ON permission_requests(doc_id, status);
+      CREATE INDEX IF NOT EXISTS idx_perm_req_status_created ON permission_requests(status, created_at DESC);
     `);
     this.pruneExpiredSessions();
   }
@@ -498,6 +522,173 @@ export class AuthDatabase {
     this.db.prepare("DELETE FROM user_doc_lists WHERE doc_id = ?").run(docId);
   }
 
+  private mapPermissionRequestRow(row: {
+    id: string;
+    doc_id: string;
+    doc_number: number;
+    space_owner_id: string;
+    owner_id: string;
+    requester_id: string;
+    requester_name: string;
+    requested_role: string;
+    reason: string;
+    status: string;
+    resolved_by?: string | null;
+    resolved_at?: string | null;
+    created_at: string;
+  }): PermissionRequestItem {
+    return {
+      id: row.id,
+      docId: row.doc_id,
+      docNumber: Number(row.doc_number),
+      spaceOwnerId: row.space_owner_id,
+      ownerId: row.owner_id,
+      requesterId: row.requester_id,
+      requesterName: row.requester_name,
+      requestedRole: (row.requested_role as PermissionRequestRole) || "viewer",
+      reason: row.reason || "",
+      status: (row.status as PermissionRequestItem["status"]) || "pending",
+      resolvedBy: row.resolved_by ?? undefined,
+      resolvedAt: row.resolved_at ?? undefined,
+      createdAt: row.created_at
+    };
+  }
+
+  upsertPermissionRequest(input: {
+    docId: string;
+    docNumber: number;
+    spaceOwnerId: string;
+    ownerId: string;
+    requesterId: string;
+    requesterName: string;
+    requestedRole: PermissionRequestRole;
+    reason?: string;
+  }): PermissionRequestItem {
+    const now = new Date().toISOString();
+    const cleanedReason = (input.reason ?? "").trim().slice(0, 240);
+    const existing = this.db
+      .prepare(
+        "SELECT * FROM permission_requests WHERE doc_id = ? AND requester_id = ? AND status = 'pending' LIMIT 1"
+      )
+      .get(input.docId, input.requesterId) as
+      | {
+          id: string;
+          doc_id: string;
+          doc_number: number;
+          space_owner_id: string;
+          owner_id: string;
+          requester_id: string;
+          requester_name: string;
+          requested_role: string;
+          reason: string;
+          status: string;
+          resolved_by?: string | null;
+          resolved_at?: string | null;
+          created_at: string;
+        }
+      | undefined;
+
+    if (existing) {
+      this.db
+        .prepare(
+          "UPDATE permission_requests SET requested_role = ?, reason = ?, requester_name = ?, created_at = ? WHERE id = ?"
+        )
+        .run(input.requestedRole, cleanedReason, input.requesterName, now, existing.id);
+      return this.mapPermissionRequestRow({
+        ...existing,
+        requested_role: input.requestedRole,
+        reason: cleanedReason,
+        requester_name: input.requesterName,
+        created_at: now
+      });
+    }
+
+    const id = `preq_${crypto.randomBytes(8).toString("hex")}`;
+    this.db
+      .prepare(
+        `INSERT INTO permission_requests
+         (id, doc_id, doc_number, space_owner_id, owner_id, requester_id, requester_name, requested_role, reason, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+      )
+      .run(
+        id,
+        input.docId,
+        input.docNumber,
+        input.spaceOwnerId,
+        input.ownerId,
+        input.requesterId,
+        input.requesterName,
+        input.requestedRole,
+        cleanedReason,
+        now
+      );
+    return {
+      id,
+      docId: input.docId,
+      docNumber: input.docNumber,
+      spaceOwnerId: input.spaceOwnerId,
+      ownerId: input.ownerId,
+      requesterId: input.requesterId,
+      requesterName: input.requesterName,
+      requestedRole: input.requestedRole,
+      reason: cleanedReason,
+      status: "pending",
+      createdAt: now
+    };
+  }
+
+  getMyPendingPermissionRequest(docId: string, requesterId: string): PermissionRequestItem | null {
+    const row = this.db
+      .prepare(
+        "SELECT * FROM permission_requests WHERE doc_id = ? AND requester_id = ? AND status = 'pending' LIMIT 1"
+      )
+      .get(docId, requesterId) as Parameters<AuthDatabase["mapPermissionRequestRow"]>[0] | undefined;
+    return row ? this.mapPermissionRequestRow(row) : null;
+  }
+
+  listPendingPermissionRequestsForDoc(docId: string): PermissionRequestItem[] {
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM permission_requests WHERE doc_id = ? AND status = 'pending' ORDER BY created_at DESC"
+      )
+      .all(docId) as Array<Parameters<AuthDatabase["mapPermissionRequestRow"]>[0]>;
+    return rows.map((row) => this.mapPermissionRequestRow(row));
+  }
+
+  listAllPendingPermissionRequests(limit = 50): PermissionRequestItem[] {
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM permission_requests WHERE status = 'pending' ORDER BY created_at DESC LIMIT ?"
+      )
+      .all(limit) as Array<Parameters<AuthDatabase["mapPermissionRequestRow"]>[0]>;
+    return rows.map((row) => this.mapPermissionRequestRow(row));
+  }
+
+  getPermissionRequestById(id: string): PermissionRequestItem | null {
+    const row = this.db
+      .prepare("SELECT * FROM permission_requests WHERE id = ?")
+      .get(id) as Parameters<AuthDatabase["mapPermissionRequestRow"]>[0] | undefined;
+    return row ? this.mapPermissionRequestRow(row) : null;
+  }
+
+  resolvePermissionRequest(
+    id: string,
+    status: "approved" | "rejected",
+    resolvedBy: string
+  ): PermissionRequestItem | null {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        "UPDATE permission_requests SET status = ?, resolved_by = ?, resolved_at = ? WHERE id = ?"
+      )
+      .run(status, resolvedBy, now, id);
+    return this.getPermissionRequestById(id);
+  }
+
+  purgePermissionRequestsForDoc(docId: string): void {
+    this.db.prepare("DELETE FROM permission_requests WHERE doc_id = ?").run(docId);
+  }
+
   static resolveEffectiveRole(user: UserProfile | null, meta: DocumentMeta): EffectiveDocRole {
     if (!user) {
       return meta.visibility === "public" ? "viewer" : "none";
@@ -517,7 +708,7 @@ export class AuthDatabase {
     if (meta.visibility === "workspace") {
       return "editor";
     }
-    if (meta.visibility === "public") {
+    if (meta.visibility === "workspace-read" || meta.visibility === "public") {
       return "viewer";
     }
     return "none";

@@ -16,8 +16,11 @@ Folio 对标飞书文档、语雀、Outline 等现代工程协作 Wiki 的核心
 workspace/
   users.json                   # 用户账号与空间类型（personal / public）
   registry.json                # 全局递增 Wiki 编号映射（#1001+）
-  folio.db                     # 轻量 SQLite（scrypt 密码哈希、会话、邀请码、分享索引、FTS5 全文检索、账号级星标收藏）
-  users/<userId>/tree.json     # 各成员 / 公共空间的独立目录树
+  folio.db                     # 轻量 SQLite（scrypt 密码哈希、会话、邀请码、分享索引、FTS5 检索、收藏与最近访问、权限申请）
+  users/<userId>/
+    tree.json                  # 各成员 / 公共空间的独立目录树
+    home.json / home.md        # 空间主页（/:username）导读文档与 Markdown 镜像
+    home-meta.json             # 空间主页简介、置顶文档 pinnedDocIds 与更新时间
   docs/
     <docId>/
       doc.json                 # 权威数据：Tiptap / ProseMirror JSON
@@ -51,11 +54,11 @@ workspace/
 
 | 功能模块 | 对应文件 | 核心职责 |
 |---|---|---|
-| 入口与文档/评论/历史/回收站路由 | `index.ts` | Fastify 启动、文档 CRUD、`.zip` 导出、评论、搜索、回收站、Git 历史、`/collab/:docId` 鉴权与早帧缓冲 |
+| 入口与文档/评论/历史/回收站路由 | `index.ts` | Fastify 启动、文档 CRUD、`.zip` 导出、空间主页、权限申请审批、搜索、回收站、Git 历史、`/collab/:docId` 鉴权与早帧缓冲 |
 | 鉴权底座与安全中间件 | `httpContext.ts` | Cookie 解析、HMAC-SHA256 分享签名、双层限流、角色鉴权 `authorizeDoc` |
-| 账号、成员与个人收藏路由 | `routes/authRoutes.ts` | 登录/注册/改密/成员管理 + `/api/me/lists` & `/api/me/favorites/:docId`（账号级星标收藏） |
+| 账号、成员与个人列表路由 | `routes/authRoutes.ts` | 登录/注册/改密/成员管理 + `/api/me/lists`、`/favorites/:docId`、`/recent/:docId`、`/recents` |
 | 匿名外部分享路由 | `routes/shareRoutes.ts` | `/api/share/:token` 只读访问、密码校验与访客评论 |
-| 一文一夹存储与评论引擎 | `workspaceStore.ts` + `commentStore.ts` + `storagePrimitives.ts` + `treeUtils.ts` | 文档/目录树/回收站/附件流式存储、`revision` 乐观锁、独立评论/问答存储、`KeyedAsyncLock` 原子写 |
+| 一文一夹存储与评论引擎 | `workspaceStore.ts` + `commentStore.ts` + `storagePrimitives.ts` + `treeUtils.ts` | 文档/空间主页/目录树（含无权父文档子级提升）/回收站/附件流式存储、`revision` 乐观锁、评论存储、`KeyedAsyncLock` 原子写 |
 | 实时协同房间 | `collabHub.ts` + `yjsToProsemirror.ts` | Single-flight 建房、服务端首开注入、per-room 串行落盘、15s 心跳、评论变更 WS 广播 |
 | 快照、检索库与离线打包 | `gitHistory.ts`、`authDb.ts`、`zipBuilder.ts` | 尾部节流 Git 快照与重命名、SQLite（会话/FTS5/`user_doc_lists`）、零依赖 UTF-8 ZIP 打包 |
 
@@ -64,8 +67,8 @@ workspace/
 | 功能模块 | 对应文件 | 核心职责 |
 |---|---|---|
 | 全局状态与 API 封装 | `App.tsx`、`api.ts`、`hooks/useDocumentSync.ts`、`draftStore.ts` | 会话与空间切换、URL `?mode=edit` 持久化、串行保存与 409 冲突处理、按 `userId::docId` 隔离的 IndexedDB 离线草稿 |
-| 顶栏、格式栏与图标库 | `components/TopBar.tsx`、`EditorToolbar.tsx`、`ToolbarIcons.tsx` | 面包屑/按需协作者头像/权限提示；主格式栏 + 滑出表格子栏 + 统一 18px 纤细线性 SVG 图标 |
-| 目录树、大纲与关联区 | `SidebarTree.tsx`、`SidebarContextMenu.tsx`、`DocumentOutlineRail.tsx`、`hooks/useOutlineObserver.ts`、`DocumentRelations.tsx` | 空间树与拖拽排序、独立右键菜单、目录下方固定星标收藏（`⌘+单击` 新标签）、左置悬浮/固定大纲、底部子文档/引用文档 |
+| 顶栏、格式栏与图标库 | `components/TopBar.tsx`、`EditorToolbar.tsx`、`ToolbarIcons.tsx` | 面包屑/协作者头像滚动定位/权限申请待办铃铛；主格式栏 + 滑出表格子栏 + 统一 18px 纤细线性 SVG 图标 |
+| 目录树、主页、大纲与关联区 | `SidebarTree.tsx`、`SpaceHomeView.tsx`、`SidebarContextMenu.tsx`、`DocumentOutlineRail.tsx`、`hooks/useOutlineObserver.ts`、`DocumentRelations.tsx` | 空间主页 `/:username`、可见空间筛选、目录树与拖拽排序、收藏与最近访问、左置悬浮/固定大纲、底部关联文档 |
 | 协作弹窗与只读分享页 | `CommentsPanel.tsx`、`HistoryPanel.tsx`、`SnapshotPreviewModal.tsx`、`SearchModal.tsx`、`SharePermissionModal.tsx`、`AccountModal.tsx`、`TrashModal.tsx`、`PublicShareView.tsx` | 评论问答、并排 Diff 预览、全局搜索、权限分享、成员设置、回收站、公开只读分享页 |
 | 编辑器容器与只读共享扩展 | `components/FolioEditor.tsx`、`editor/createBaseExtensions.ts`、`editor/editorHelpers.ts` | Tiptap 初始化、Yjs 挂载、拖拽上传、大纲/脚注抽取、分享页复用只读扩展 |
 | 上下文交互浮层 | `EditorContextMenu.tsx`、`LinkHoverPopover.tsx`、`SelectionBubble.tsx`、`TableFloatingBar.tsx` | 编辑态右键菜单、超链接预览与重命名、浏览态划词右键、浏览态表格复制/全屏 |
@@ -84,9 +87,11 @@ workspace/
 | `GET /api/docs/:id` | 读取 `meta.json` + `doc.json` + `doc.md` + `comments` |
 | `GET /api/docs/:id/export-zip` | 一键打包导出 Markdown 文档与全部离线附件（`.zip`） |
 | `PUT /api/docs/:id` | 保存标题与 `doc.json`，自动更新 `meta.json` 与 `doc.md` |
-| `GET/POST/DELETE /api/me/lists` & `/favorites/:docId` | 账号级星标收藏跨设备持久化 |
+| `GET/POST/DELETE /api/me/lists` & `/favorites/:docId` & `/recent/:docId` | 账号级星标收藏与最近访问持久化 |
+| `GET/PUT /api/spaces/:userId/home` | 读取与更新成员空间主页（`/:username`） |
 | `POST /api/admin/flush` | 备份前刷盘接口（管理员会话或 `FOLIO_BACKUP_TOKEN` / `.backup-token` 鉴权） |
-| `PATCH /api/docs/:id/permissions` | 配置可见范围、ACL 协作者角色与只读外部分享 |
+| `PATCH /api/docs/:id/permissions` | 配置 4 档可见范围、ACL 协作者角色、子文档级联与只读外部分享 |
+| `POST /api/docs/:id/permission-requests` / `GET /api/permission-requests` / `POST .../resolve` | 无权访问文档在线提交权限申请、待办查询与同意/拒绝审批 |
 | `GET/POST /api/share/:token` | 匿名只读访问、密码校验与访客评论 |
 | `PATCH /api/docs/:id/move` | 调整目录树位置（父节点与排序索引） |
 | `DELETE /api/docs/:id` | 删除文档及其子树（先移入 `workspace/.trash/` 防误删） |

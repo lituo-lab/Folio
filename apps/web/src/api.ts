@@ -1,18 +1,33 @@
 import type {
   AssetUploadResult,
   CommentThread,
+  DocAccessDeniedInfo,
   DocumentAclEntry,
   DocumentRecord,
   DocumentRevisionDetail,
   DocumentRevisionSummary,
   DocumentShareConfig,
+  DocumentVisibility,
+  PermissionRequestItem,
+  PermissionRequestRole,
   ProseMirrorNode,
   PublicSharePayload,
   SearchResultItem,
+  SpaceHomePayload,
   TrashDocSummary,
   TreeItemSummary,
   UserProfile
 } from "@folio/shared";
+
+export class DocAccessDeniedError extends Error {
+  readonly denied?: DocAccessDeniedInfo;
+
+  constructor(message: string, denied?: DocAccessDeniedInfo) {
+    super(message);
+    this.name = "DocAccessDeniedError";
+    this.denied = denied;
+  }
+}
 
 export class RevisionConflictApiError extends Error {
   readonly baseRevision: number;
@@ -56,12 +71,16 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       const parsed = JSON.parse(text) as {
         code?: string;
         error?: string;
+        denied?: DocAccessDeniedInfo;
         baseRevision?: number;
         currentRevision?: number;
         latest?: DocumentRecord | null;
       };
       if (response.status === 409 && parsed.code === "REVISION_CONFLICT") {
         throw new RevisionConflictApiError(parsed);
+      }
+      if (response.status === 403 && parsed.code === "ACCESS_DENIED") {
+        throw new DocAccessDeniedError(parsed.error || "没有权限查看该文档", parsed.denied);
       }
       if (parsed.error) {
         throw new Error(parsed.error);
@@ -174,14 +193,33 @@ export async function updateUserProfile(
 export async function updateDocPermissions(
   docId: string,
   payload: {
-    visibility?: "private" | "workspace" | "public";
+    visibility?: DocumentVisibility;
     acl?: DocumentAclEntry[];
     share?: Partial<DocumentShareConfig> & { password?: string | null };
+    applyToChildren?: boolean;
   }
-): Promise<{ meta: DocumentRecord["meta"] }> {
+): Promise<{ meta: DocumentRecord["meta"]; updatedChildrenCount?: number }> {
   return requestJson(`/api/docs/${encodeURIComponent(docId)}/permissions`, {
     method: "PATCH",
     body: JSON.stringify(payload)
+  });
+}
+
+export async function fetchSpaceHome(userId: string): Promise<SpaceHomePayload> {
+  return requestJson(`/api/spaces/${encodeURIComponent(userId)}/home`);
+}
+
+export async function updateSpaceHome(
+  userId: string,
+  patch: {
+    subtitle?: string;
+    pinnedDocIds?: string[];
+    content?: ProseMirrorNode;
+  }
+): Promise<SpaceHomePayload> {
+  return requestJson(`/api/spaces/${encodeURIComponent(userId)}/home`, {
+    method: "PUT",
+    body: JSON.stringify(patch)
   });
 }
 
@@ -493,10 +531,12 @@ export interface UserDocListItem {
   title: string;
   docNumber: number;
   spaceOwnerId: string;
+  updatedAt?: string;
 }
 
 export async function fetchMyDocLists(): Promise<{
   favorites: UserDocListItem[];
+  recents: UserDocListItem[];
 }> {
   return requestJson("/api/me/lists");
 }
@@ -515,4 +555,52 @@ export async function removeMyFavorite(docId: string): Promise<UserDocListItem[]
     { method: "DELETE" }
   );
   return data.favorites;
+}
+
+export async function recordMyRecent(docId: string): Promise<UserDocListItem[]> {
+  const data = await requestJson<{ ok: boolean; recents: UserDocListItem[] }>(
+    `/api/me/recent/${encodeURIComponent(docId)}`,
+    { method: "POST" }
+  );
+  return data.recents;
+}
+
+export async function clearMyRecents(): Promise<UserDocListItem[]> {
+  const data = await requestJson<{ ok: boolean; recents: UserDocListItem[] }>(
+    "/api/me/recent",
+    { method: "DELETE" }
+  );
+  return data.recents;
+}
+
+export async function submitPermissionRequest(
+  docId: string,
+  payload: { requestedRole: PermissionRequestRole; reason?: string }
+): Promise<{ request?: PermissionRequestItem; alreadyGranted?: boolean }> {
+  return requestJson(`/api/docs/${encodeURIComponent(docId)}/permission-requests`, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function fetchMyApprovals(): Promise<PermissionRequestItem[]> {
+  const data = await requestJson<{ items: PermissionRequestItem[] }>("/api/permission-requests");
+  return data.items;
+}
+
+export async function fetchDocPermissionRequests(docId: string): Promise<PermissionRequestItem[]> {
+  const data = await requestJson<{ items: PermissionRequestItem[] }>(
+    `/api/docs/${encodeURIComponent(docId)}/permission-requests`
+  );
+  return data.items;
+}
+
+export async function resolvePermissionRequest(
+  requestId: string,
+  payload: { action: "approve" | "reject"; role?: PermissionRequestRole }
+): Promise<{ ok: boolean; request?: PermissionRequestItem; meta?: DocumentRecord["meta"] }> {
+  return requestJson(`/api/permission-requests/${encodeURIComponent(requestId)}/resolve`, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
 }

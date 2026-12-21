@@ -4,7 +4,9 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Clock,
   FileText,
+  Home,
   MoreHorizontal,
   Plus,
   Search,
@@ -24,12 +26,16 @@ import {
 interface SidebarTreeProps {
   items: TreeItemSummary[];
   activeDocId: string | null;
+  activeView: "home" | "doc" | "denied";
   workspaceDir: string;
   users: UserProfile[];
   loggedInUser: UserProfile;
   activeUserId: string;
   favoriteDocs: FavoriteDocEntry[];
+  recentDocs: FavoriteDocEntry[];
   onToggleFavorite: (doc: FavoriteDocEntry) => void;
+  onClearRecents: () => void;
+  onOpenSpaceHome: (spaceId: string) => void;
   onOpenQuickDoc: (docId: string) => void;
   onExportDocMarkdown: (docId: string, title: string, docNumber: number) => Promise<void>;
   onDuplicateDoc: (docId: string) => Promise<void>;
@@ -243,16 +249,18 @@ function TreeNodeRow(props: TreeNodeRowProps) {
         )}
 
         <div className="tree-actions" onClick={(event) => event.stopPropagation()}>
-          <button
-            type="button"
-            title="新建子文档"
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
-              onOpenCreateMenu(rect.right + 4, rect.top, item.id, item.title);
-            }}
-          >
-            <Plus size={13} />
-          </button>
+          {item.canEdit !== false && (
+            <button
+              type="button"
+              title="新建子文档"
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                onOpenCreateMenu(rect.right + 4, rect.top, item.id, item.title);
+              }}
+            >
+              <Plus size={13} />
+            </button>
+          )}
           <div className="tree-more-anchor">
             <button
               type="button"
@@ -307,12 +315,16 @@ export function SidebarTree(props: SidebarTreeProps) {
   const {
     items,
     activeDocId,
+    activeView,
     workspaceDir,
     users,
     loggedInUser,
     activeUserId,
     favoriteDocs,
+    recentDocs,
     onToggleFavorite,
+    onClearRecents,
+    onOpenSpaceHome,
     onOpenQuickDoc,
     onExportDocMarkdown,
     onDuplicateDoc,
@@ -330,6 +342,7 @@ export function SidebarTree(props: SidebarTreeProps) {
   } = props;
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [favOpen, setFavOpen] = useState(true);
+  const [recentOpen, setRecentOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<SidebarContextMenuTarget | null>(null);
   const [renamingDocId, setRenamingDocId] = useState<string | null>(null);
   const [movingDoc, setMovingDoc] = useState<{ id: string; title: string } | null>(null);
@@ -371,21 +384,22 @@ export function SidebarTree(props: SidebarTreeProps) {
       users.filter((u) => {
         if (u.spaceType === "public") return true;
         if (u.id === loggedInUser.id) return true;
-        return loggedInUser.role === "admin";
+        if (loggedInUser.role === "admin") return true;
+        if (u.disabled) return false;
+        return (u.visibleDocCount ?? 0) > 0 || u.id === activeUserId;
       }),
-    [users, loggedInUser.id, loggedInUser.role]
+    [users, loggedInUser.id, loggedInUser.role, activeUserId]
   );
   const groupedSpaces = useMemo(() => {
     const publicSpaces = visibleUsers.filter((u) => u.spaceType === "public");
     const mySpace = visibleUsers.filter(
       (u) => u.spaceType !== "public" && u.id === loggedInUser.id
     );
-    const teamSpaces =
-      loggedInUser.role === "admin"
-        ? visibleUsers.filter((u) => u.spaceType !== "public" && u.id !== loggedInUser.id)
-        : [];
+    const teamSpaces = visibleUsers.filter(
+      (u) => u.spaceType !== "public" && u.id !== loggedInUser.id
+    );
     return { publicSpaces, mySpace, teamSpaces };
-  }, [visibleUsers, loggedInUser.id, loggedInUser.role]);
+  }, [visibleUsers, loggedInUser.id]);
 
   const allBranchIds = useMemo(() => {
     const ids: string[] = [];
@@ -568,6 +582,17 @@ export function SidebarTree(props: SidebarTreeProps) {
           </select>
         </div>
         <div className="space-header-actions">
+          {!isSharedView && (
+            <button
+              type="button"
+              className={`folio-icon-btn ${activeView === "home" ? "active" : ""}`}
+              data-tip="空间主页"
+              aria-label="空间主页"
+              onClick={() => onOpenSpaceHome(activeUserId)}
+            >
+              <Home size={14} />
+            </button>
+          )}
           <button
             type="button"
             className="folio-icon-btn"
@@ -757,9 +782,69 @@ export function SidebarTree(props: SidebarTreeProps) {
         }}
       />
 
-      {favoriteDocs.length > 0 && (
+      {(recentDocs.length > 0 || favoriteDocs.length > 0) && (
         <div className="sidebar-quick-sections">
-          <div className="sidebar-quick-group">
+          {recentDocs.length > 0 && (
+            <div className="sidebar-quick-group">
+              <div className="sidebar-quick-header-row">
+                <button
+                  type="button"
+                  className="sidebar-quick-header"
+                  onClick={() => setRecentOpen((prev) => !prev)}
+                >
+                  {recentOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                  <Clock size={11} />
+                  <span>最近访问 ({recentDocs.length})</span>
+                </button>
+                {recentOpen && (
+                  <button
+                    type="button"
+                    className="sidebar-quick-clear"
+                    title="清空最近访问记录"
+                    onClick={onClearRecents}
+                  >
+                    清空
+                  </button>
+                )}
+              </div>
+              {recentOpen && (
+                <div className="sidebar-quick-list">
+                  {recentDocs.slice(0, 8).map((doc) => (
+                    <div
+                      key={doc.id}
+                      className={`sidebar-quick-row ${doc.id === activeDocId ? "active" : ""}`}
+                    >
+                      <button
+                        type="button"
+                        className="sidebar-quick-item"
+                        title={`${doc.title} (#${doc.docNumber}) · ⌘+单击新标签页打开`}
+                        onClick={(event) => {
+                          if (event.metaKey || event.ctrlKey) {
+                            event.preventDefault();
+                            window.open(`/w/${doc.docNumber}`, "_blank", "noopener,noreferrer");
+                            return;
+                          }
+                          onOpenQuickDoc(doc.id);
+                        }}
+                        onAuxClick={(event) => {
+                          if (event.button === 1) {
+                            event.preventDefault();
+                            window.open(`/w/${doc.docNumber}`, "_blank", "noopener,noreferrer");
+                          }
+                        }}
+                      >
+                        <FileText size={12} />
+                        <span className="sidebar-quick-title">{doc.title}</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {favoriteDocs.length > 0 && (
+            <div className="sidebar-quick-group">
             <div className="sidebar-quick-header-row">
               <button
                 type="button"
@@ -822,6 +907,7 @@ export function SidebarTree(props: SidebarTreeProps) {
               </div>
             )}
           </div>
+          )}
         </div>
       )}
 

@@ -569,8 +569,8 @@ body,
 
 .folio-prosemirror .ProseMirror .tableWrapper {
   overflow-x: auto;
-  margin: 10px 0;
-  padding-bottom: 2px;
+  margin: -12px 0 10px -2px;
+  padding: 22px 0 2px 2px;
 }
 
 .folio-prosemirror .ProseMirror table {

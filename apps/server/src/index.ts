@@ -10,6 +10,8 @@ import fastifyWebsocket from "@fastify/websocket";
 import type {
   DocumentAclEntry,
   DocumentShareConfig,
+  DocumentVisibility,
+  PermissionRequestRole,
   ProseMirrorNode
 } from "@folio/shared";
 import { AuthDatabase } from "./authDb.js";
@@ -74,9 +76,14 @@ const collabHub = new CollabHub(store.docsDir, {
       content: record.content
     };
   },
-  onRoomPersisted: async ({ docId, title, content, editorName }) => {
+  onRoomPersisted: async ({ docId, title, content, editorId, editorName }) => {
     const prevMeta = await store.readRawMeta(docId);
-    const updated = await store.updateDocument(docId, { title, content, force: true });
+    const updated = await store.updateDocument(docId, {
+      title,
+      content,
+      updatedBy: editorId,
+      force: true
+    });
     if (!updated) return;
     authDb.upsertSearchDoc({
       docId: updated.meta.id,
@@ -195,14 +202,62 @@ app.get<{ Querystring: { owner?: string } }>("/api/tree", async (request, reply)
     const items = await store.getSharedWithMeTreeSummary(user);
     return { items };
   }
-  if (requestedOwner && user.role !== "admin" && requestedOwner !== user.id) {
-    const isPublic = await store.isPublicSpace(requestedOwner);
-    if (!isPublic) {
-      return reply.code(403).send({ error: "无权查看其他成员的私人空间目录" });
-    }
-  }
   const items = await store.getTreeSummary(requestedOwner || user.id, user);
   return { items };
+});
+
+app.get<{ Params: { userId: string } }>("/api/spaces/:userId/home", async (request, reply) => {
+  const user = await resolveRequestUser(request);
+  if (!user) {
+    return reply.code(401).send({ error: "请先登录" });
+  }
+  const result = await store.getSpaceHome(request.params.userId.trim(), user);
+  if (result.forbidden) {
+    return reply.code(403).send({ error: "该空间暂无对你开放的文档" });
+  }
+  if (!result.payload) {
+    return reply.code(404).send({ error: "空间不存在" });
+  }
+  return result.payload;
+});
+
+app.put<{
+  Params: { userId: string };
+  Body: {
+    subtitle?: string;
+    pinnedDocIds?: string[];
+    content?: ProseMirrorNode;
+  };
+}>("/api/spaces/:userId/home", async (request, reply) => {
+  const user = await resolveRequestUser(request);
+  if (!user) {
+    return reply.code(401).send({ error: "请先登录" });
+  }
+  const targetRef = request.params.userId.trim();
+  const users = await store.listUsers();
+  const owner = users.find((u) => u.id === targetRef || u.username === targetRef);
+  if (!owner) {
+    return reply.code(404).send({ error: "空间不存在" });
+  }
+  const canEditHome =
+    user.role === "admin" || user.id === owner.id || owner.spaceType === "public";
+  if (!canEditHome) {
+    return reply.code(403).send({ error: "仅空间所有者或管理员可编辑空间主页" });
+  }
+  const updated = await store.updateSpaceHome(owner.id, user, request.body ?? {});
+  if (!updated) {
+    return reply.code(404).send({ error: "空间不存在" });
+  }
+  void gitHistory.commitSnapshot(
+    `home(${owner.username}): update space home`,
+    user.displayName,
+    [
+      `users/${owner.id}/home-meta.json`,
+      `users/${owner.id}/home.json`,
+      `users/${owner.id}/home.md`
+    ]
+  );
+  return updated;
 });
 
 app.post<{
@@ -221,16 +276,26 @@ app.post<{
       if (!user) {
         return reply.code(401).send({ error: "请先登录" });
       }
-      const targetSpace = request.body?.spaceOwnerId || user.id;
+      const parentId = request.body?.parentId ?? null;
+      const parentMeta = parentId ? await store.readRawMeta(parentId) : null;
+      if (parentId && !parentMeta) {
+        return reply.code(404).send({ error: "父文档不存在" });
+      }
+      let targetSpace = parentMeta?.spaceOwnerId || request.body?.spaceOwnerId || user.id;
       const targetIsPublic = await store.isPublicSpace(targetSpace);
-      if (user.role !== "admin" && targetSpace !== user.id && !targetIsPublic) {
-        return reply.code(403).send({ error: "仅管理员可在他人目录空间下新建文档" });
+      const canCreateInParent =
+        Boolean(parentMeta) &&
+        AuthDatabase.hasRole(AuthDatabase.resolveEffectiveRole(user, parentMeta!), "editor");
+      if (user.role !== "admin" && targetSpace !== user.id && !targetIsPublic && !canCreateInParent) {
+        return reply.code(403).send({ error: "无权在该空间或父文档下新建文档" });
       }
       const doc = await store.createDocument({
         title: request.body?.title,
-        parentId: request.body?.parentId ?? null,
+        parentId,
         spaceOwnerId: targetSpace,
         ownerId: user.id,
+        visibility: parentMeta ? parentMeta.visibility : undefined,
+        acl: parentMeta ? parentMeta.acl : undefined,
         content: request.body?.content
       });
       authDb.upsertSearchDoc({
@@ -257,18 +322,174 @@ app.post<{
 
 app.get<{ Params: { id: string } }>("/api/docs/:id", async (request, reply) => {
   try {
-    const auth = await authorizeDoc(request, reply, request.params.id, "viewer");
-    if (!auth) return;
-    const doc = await store.getDocument(auth.docId);
+    const user = await resolveRequestUser(request);
+    if (!user) {
+      return reply.code(401).send({ error: "请先登录 Folio 账号" });
+    }
+    const resolvedId = await resolveDocId(request.params.id);
+    if (!resolvedId) {
+      return reply.code(404).send({ error: "Document not found" });
+    }
+    const rawMeta = await store.readRawMeta(resolvedId);
+    if (!rawMeta) {
+      return reply.code(404).send({ error: "Document not found" });
+    }
+    const effectiveRole = AuthDatabase.resolveEffectiveRole(user, rawMeta);
+    if (!AuthDatabase.hasRole(effectiveRole, "viewer")) {
+      const users = await store.listUsers();
+      const ownerProfile = users.find((u) => u.id === rawMeta.ownerId) ?? users.find((u) => u.id === rawMeta.spaceOwnerId);
+      const myRequest = authDb.getMyPendingPermissionRequest(rawMeta.id, user.id);
+      return reply.code(403).send({
+        code: "ACCESS_DENIED",
+        error: "没有权限查看该文档",
+        denied: {
+          docId: rawMeta.id,
+          docNumber: rawMeta.docNumber,
+          spaceOwnerId: rawMeta.spaceOwnerId,
+          ownerDisplayName: ownerProfile?.displayName || rawMeta.ownerId,
+          myRequest
+        }
+      });
+    }
+    const doc = await store.getDocument(resolvedId);
     if (!doc) {
       return reply.code(404).send({ error: "Document not found" });
     }
-    return { ...doc, effectiveRole: auth.effectiveRole };
+    return { ...doc, effectiveRole };
   } catch (error) {
     return reply.code(400).send({
       error: error instanceof Error ? error.message : "Invalid document id"
     });
   }
+});
+
+app.post<{
+  Params: { id: string };
+  Body: { requestedRole?: PermissionRequestRole; reason?: string };
+}>("/api/docs/:id/permission-requests", async (request, reply) => {
+  const user = await resolveRequestUser(request);
+  if (!user) {
+    return reply.code(401).send({ error: "请先登录" });
+  }
+  const resolvedId = await resolveDocId(request.params.id);
+  if (!resolvedId) {
+    return reply.code(404).send({ error: "文档不存在" });
+  }
+  const rawMeta = await store.readRawMeta(resolvedId);
+  if (!rawMeta) {
+    return reply.code(404).send({ error: "文档不存在" });
+  }
+  const requestedRole: PermissionRequestRole =
+    request.body?.requestedRole === "editor" || request.body?.requestedRole === "commenter"
+      ? request.body.requestedRole
+      : "viewer";
+  const currentRole = AuthDatabase.resolveEffectiveRole(user, rawMeta);
+  if (AuthDatabase.hasRole(currentRole, requestedRole)) {
+    return { alreadyGranted: true, effectiveRole: currentRole };
+  }
+  const item = authDb.upsertPermissionRequest({
+    docId: rawMeta.id,
+    docNumber: rawMeta.docNumber,
+    spaceOwnerId: rawMeta.spaceOwnerId,
+    ownerId: rawMeta.ownerId,
+    requesterId: user.id,
+    requesterName: user.displayName,
+    requestedRole,
+    reason: request.body?.reason
+  });
+  return reply.code(201).send({ request: item });
+});
+
+app.get("/api/permission-requests", async (request, reply) => {
+  const user = await resolveRequestUser(request);
+  if (!user) {
+    return reply.code(401).send({ error: "请先登录" });
+  }
+  const [allPending, users] = await Promise.all([
+    Promise.resolve(authDb.listAllPendingPermissionRequests(80)),
+    store.listUsers()
+  ]);
+  const userMap = new Map(users.map((u) => [u.id, u]));
+  const items = [];
+  for (const reqItem of allPending) {
+    const rawMeta = await store.readRawMeta(reqItem.docId).catch(() => null);
+    if (!rawMeta) continue;
+    if (!AuthDatabase.hasRole(AuthDatabase.resolveEffectiveRole(user, rawMeta), "admin")) {
+      continue;
+    }
+    const requester = userMap.get(reqItem.requesterId);
+    items.push({
+      ...reqItem,
+      docTitle: rawMeta.title,
+      requesterColor: requester?.color || "#467cf3"
+    });
+  }
+  return { items };
+});
+
+app.get<{ Params: { id: string } }>(
+  "/api/docs/:id/permission-requests",
+  async (request, reply) => {
+    const auth = await authorizeDoc(request, reply, request.params.id, "admin");
+    if (!auth) return;
+    const [pending, users] = await Promise.all([
+      Promise.resolve(authDb.listPendingPermissionRequestsForDoc(auth.docId)),
+      store.listUsers()
+    ]);
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    return {
+      items: pending.map((item) => ({
+        ...item,
+        requesterColor: userMap.get(item.requesterId)?.color || "#467cf3"
+      }))
+    };
+  }
+);
+
+app.post<{
+  Params: { requestId: string };
+  Body: { action?: "approve" | "reject"; role?: PermissionRequestRole };
+}>("/api/permission-requests/:requestId/resolve", async (request, reply) => {
+  const user = await resolveRequestUser(request);
+  if (!user) {
+    return reply.code(401).send({ error: "请先登录" });
+  }
+  const reqItem = authDb.getPermissionRequestById(request.params.requestId);
+  if (!reqItem) {
+    return reply.code(404).send({ error: "权限申请不存在" });
+  }
+  const rawMeta = await store.readRawMeta(reqItem.docId);
+  if (!rawMeta) {
+    return reply.code(404).send({ error: "目标文档不存在" });
+  }
+  if (!AuthDatabase.hasRole(AuthDatabase.resolveEffectiveRole(user, rawMeta), "admin")) {
+    return reply.code(403).send({ error: "仅文档所有者或管理员可审批权限申请" });
+  }
+  const action = request.body?.action === "reject" ? "reject" : "approve";
+  if (action === "reject") {
+    const resolved = authDb.resolvePermissionRequest(reqItem.id, "rejected", user.id);
+    return { ok: true, request: resolved };
+  }
+  const grantRole: PermissionRequestRole =
+    request.body?.role === "editor" ||
+    request.body?.role === "commenter" ||
+    request.body?.role === "viewer"
+      ? request.body.role
+      : reqItem.requestedRole;
+  const existingAcl = rawMeta.acl ?? [];
+  const nextAcl = existingAcl.some((e) => e.principalId === reqItem.requesterId)
+    ? existingAcl.map((e) =>
+        e.principalId === reqItem.requesterId ? { ...e, role: grantRole } : e
+      )
+    : [...existingAcl, { principalId: reqItem.requesterId, role: grantRole }];
+  const permResult = await store.updatePermissions(rawMeta.id, { acl: nextAcl });
+  const resolved = authDb.resolvePermissionRequest(reqItem.id, "approved", user.id);
+  void gitHistory.commitSnapshot(
+    `perm(#${rawMeta.docNumber}): grant ${grantRole} to ${reqItem.requesterId}`,
+    user.displayName,
+    [`docs/${rawMeta.id}/meta.json`]
+  );
+  return { ok: true, request: resolved, meta: permResult?.sanitized };
 });
 
 app.get<{ Params: { id: string } }>("/api/docs/:id/export-zip", async (request, reply) => {
@@ -460,6 +681,7 @@ app.put<{
       title: request.body?.title,
       tags: request.body?.tags,
       content: activeCollab && !request.body?.force ? undefined : request.body?.content,
+      updatedBy: auth.user.id,
       baseRevision: activeCollab ? undefined : request.body?.baseRevision,
       force: request.body?.force
     });
@@ -525,9 +747,10 @@ app.put<{
 app.patch<{
   Params: { id: string };
   Body: {
-    visibility?: "private" | "workspace" | "public";
+    visibility?: DocumentVisibility;
     acl?: DocumentAclEntry[];
     share?: Partial<DocumentShareConfig> & { password?: string | null };
+    applyToChildren?: boolean;
   };
 }>("/api/docs/:id/permissions", async (request, reply) => {
   const auth = await authorizeDoc(request, reply, request.params.id, "admin");
@@ -537,11 +760,12 @@ app.patch<{
     return reply.code(404).send({ error: "Document not found" });
   }
   authDb.upsertShareIndex(auth.docId, result.shareToken);
-  const updatedRawMeta = await store.readRawMeta(auth.docId);
-  if (updatedRawMeta) {
-    const allUsers = await store.listUsers();
-    const userMap = new Map(allUsers.map((u) => [u.id, u]));
-    await collabHub.recheckDocPermissions(auth.docId, (uid) => {
+  const allUsers = await store.listUsers();
+  const userMap = new Map(allUsers.map((u) => [u.id, u]));
+  const syncCollabRoom = async (targetDocId: string) => {
+    const updatedRawMeta = await store.readRawMeta(targetDocId);
+    if (!updatedRawMeta) return;
+    await collabHub.recheckDocPermissions(targetDocId, (uid) => {
       const member = userMap.get(uid) ?? null;
       if (!member || member.disabled) return false;
       return AuthDatabase.hasRole(
@@ -549,13 +773,41 @@ app.patch<{
         "editor"
       );
     });
+  };
+  await syncCollabRoom(auth.docId);
+
+  let updatedChildrenCount = 0;
+  if (request.body?.applyToChildren) {
+    const subtreeIds = await store.listSubtreeIdsForDoc(auth.docId);
+    const gitPaths = [`docs/${auth.docId}/meta.json`];
+    for (const childId of subtreeIds) {
+      if (childId === auth.docId) continue;
+      const childMeta = await store.readRawMeta(childId);
+      if (!childMeta) continue;
+      if (!AuthDatabase.hasRole(AuthDatabase.resolveEffectiveRole(auth.user, childMeta), "admin")) {
+        continue;
+      }
+      await store.updatePermissions(childId, {
+        visibility: result.sanitized.visibility,
+        acl: result.sanitized.acl
+      });
+      await syncCollabRoom(childId);
+      gitPaths.push(`docs/${childId}/meta.json`);
+      updatedChildrenCount += 1;
+    }
+    void gitHistory.commitSnapshot(
+      `perm(#${result.sanitized.docNumber}): update permissions (+${updatedChildrenCount} children)`,
+      auth.user.displayName,
+      gitPaths
+    );
+  } else {
+    void gitHistory.commitSnapshot(
+      `perm(#${result.sanitized.docNumber}): update permissions`,
+      auth.user.displayName,
+      [`docs/${auth.docId}/meta.json`]
+    );
   }
-  void gitHistory.commitSnapshot(
-    `perm(#${result.sanitized.docNumber}): update permissions`,
-    auth.user.displayName,
-    [`docs/${auth.docId}/meta.json`]
-  );
-  return { meta: result.sanitized };
+  return { meta: result.sanitized, updatedChildrenCount };
 });
 
 app.patch<{
@@ -607,6 +859,7 @@ app.delete<{ Params: { id: string } }>("/api/docs/:id", async (request, reply) =
       authDb.upsertShareIndex(id, undefined);
       authDb.removeSearchDoc(id);
       authDb.purgeDocFromAllUserLists(id);
+      authDb.purgePermissionRequestsForDoc(id);
       await collabHub.invalidateRoom(id, 4004, "Document deleted");
     }
     void gitHistory.commitSnapshot(`delete(${auth.docId})`, auth.user.displayName);
@@ -889,7 +1142,10 @@ app.get<{ Querystring: { q?: string; owner?: string } }>("/api/search", async (r
       const spaceId = rawMeta.spaceOwnerId || rawMeta.ownerId;
       if (spaceId === user.id || publicIds?.has(spaceId)) continue;
       const hasExplicitAcl = (rawMeta.acl ?? []).some((e) => e.principalId === user.id);
-      const isTeamVisible = rawMeta.visibility === "workspace" || rawMeta.visibility === "public";
+      const isTeamVisible =
+        rawMeta.visibility === "workspace" ||
+        rawMeta.visibility === "workspace-read" ||
+        rawMeta.visibility === "public";
       if (!hasExplicitAcl && !isTeamVisible) continue;
     }
     let snippet = row.body_text.slice(0, 120).replace(/\s+/g, " ").trim();
@@ -1059,7 +1315,8 @@ app.post<{ Params: { id: string; hash: string }; Body: { authorName?: string } }
     }
     const updated = await store.updateDocument(auth.docId, {
       title: revision.title,
-      content: revision.content
+      content: revision.content,
+      updatedBy: auth.user.id
     });
     if (!updated) {
       return reply.code(404).send({ error: "Document not found" });

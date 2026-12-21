@@ -1,9 +1,84 @@
 import { Extension } from "@tiptap/core";
+import type { Editor } from "@tiptap/react";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { columnResizing, columnResizingPluginKey, tableEditing } from "@tiptap/pm/tables";
+import Table, { TableView } from "@tiptap/extension-table";
 import TableCell from "@tiptap/extension-table-cell";
 import TableHeader from "@tiptap/extension-table-header";
 
 export type CellVerticalAlign = "top" | "middle" | "bottom";
+
+class FolioTableView extends TableView {
+  override update(node: ProseMirrorNode) {
+    const ok = super.update(node);
+    if (!ok) return false;
+    const row = node.firstChild;
+    if (row) {
+      let colIdx = 0;
+      const cols = this.colgroup.children;
+      for (let i = 0; i < row.childCount; i += 1) {
+        const { colspan, colwidth } = row.child(i).attrs as {
+          colspan: number;
+          colwidth?: Array<number | null> | null;
+        };
+        for (let j = 0; j < colspan; j += 1, colIdx += 1) {
+          const hasWidth = colwidth && colwidth[j];
+          const colEl = cols[colIdx] as HTMLElement | undefined;
+          if (colEl && !hasWidth && colEl.style.width) {
+            colEl.style.width = "";
+          }
+        }
+      }
+    }
+    return true;
+  }
+}
+
+/**
+ * 无论编辑器挂载时是否处于只读态，只要 resizable=true 就始终挂载 columnResizing 与 TableView：
+ * 1. 从浏览态切进编辑态（editor.setEditable(true)）时表格列宽拖拽立即生效；
+ * 2. 协同场景下即使某一方处于只读浏览态，远端变更 colwidth 时 TableView.update 也能实时刷新列宽。
+ */
+export const FolioTable = Table.extend({
+  addProseMirrorPlugins() {
+    const isResizable = this.options.resizable;
+    const ViewClass =
+      this.options.View === TableView ? FolioTableView : this.options.View;
+    return [
+      ...(isResizable
+        ? [
+            columnResizing({
+              handleWidth: this.options.handleWidth,
+              cellMinWidth: this.options.cellMinWidth,
+              defaultCellMinWidth: this.options.cellMinWidth,
+              View: ViewClass,
+              lastColumnResizable: this.options.lastColumnResizable
+            })
+          ]
+        : []),
+      tableEditing({
+        allowTableNodeSelection: this.options.allowTableNodeSelection
+      })
+    ];
+  }
+});
+
+export function clearTableResizeHandle(editor: Editor | null): void {
+  if (!editor || editor.isDestroyed) return;
+  const pluginState = columnResizingPluginKey.getState(editor.state) as
+    | { activeHandle?: number; dragging?: unknown }
+    | undefined;
+  if (!pluginState) return;
+  if ((pluginState.activeHandle ?? -1) > -1 || pluginState.dragging) {
+    editor.view.dispatch(
+      editor.state.tr.setMeta(columnResizingPluginKey, {
+        setHandle: -1,
+        setDragging: null
+      })
+    );
+  }
+}
 
 const cellExtraAttributes = {
   backgroundColor: {
@@ -89,7 +164,7 @@ export const FolioTableColumnLock = Extension.create({
               if (!tableEl) return false;
               // 已经全列定宽（table.style.width 有值）的表格直接跳过，零开销
               if (tableEl.style.width) return false;
-              const firstRow = tableEl.querySelector("tr");
+              const firstRow = tableEl.querySelector(":scope > tbody > tr, :scope > tr");
               if (!firstRow) return false;
               const domCells = Array.from(firstRow.children).filter(
                 (el): el is HTMLElement => el.tagName === "TD" || el.tagName === "TH"
@@ -108,8 +183,10 @@ export const FolioTableColumnLock = Extension.create({
 
               let tablePos: number | null = null;
               try {
-                const rawPos = view.posAtDOM(tableEl, 0);
-                const $pos = view.state.doc.resolve(Math.min(rawPos + 1, view.state.doc.content.size));
+                const rawPos = view.posAtDOM(cellTarget, 0);
+                const $pos = view.state.doc.resolve(
+                  Math.min(Math.max(rawPos, 1), view.state.doc.content.size)
+                );
                 for (let d = $pos.depth; d >= 0; d -= 1) {
                   if ($pos.node(d).type.name === "table") {
                     tablePos = $pos.before(d);
