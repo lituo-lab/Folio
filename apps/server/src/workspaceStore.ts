@@ -905,6 +905,7 @@ export class WorkspaceStore {
     parentId?: string | null;
     spaceOwnerId?: string;
     ownerId?: string;
+    tags?: string[];
     visibility?: DocumentVisibility;
     acl?: DocumentAclEntry[];
     content?: ProseMirrorNode;
@@ -927,7 +928,9 @@ export class WorkspaceStore {
       docNumber,
       spaceOwnerId,
       title,
-      tags: [],
+      tags: Array.isArray(input.tags)
+        ? Array.from(new Set(input.tags.map((item) => item.trim()).filter(Boolean)))
+        : [],
       revision: 1,
       createdAt: now,
       updatedAt: now,

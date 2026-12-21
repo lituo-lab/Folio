@@ -266,6 +266,7 @@ app.post<{
     parentId?: string | null;
     spaceOwnerId?: string;
     ownerId?: string;
+    tags?: string[];
     content?: ProseMirrorNode;
   };
 }>(
@@ -289,11 +290,22 @@ app.post<{
       if (user.role !== "admin" && targetSpace !== user.id && !targetIsPublic && !canCreateInParent) {
         return reply.code(403).send({ error: "无权在该空间或父文档下新建文档" });
       }
+      let effectiveOwnerId = user.id;
+      if (user.role === "admin" && request.body?.ownerId && request.body.ownerId !== user.id) {
+        const targetOwner = (await store.listUsers()).find(
+          (u) => u.id === request.body?.ownerId && u.spaceType !== "public"
+        );
+        if (!targetOwner) {
+          return reply.code(400).send({ error: "指定的文档所有者不存在" });
+        }
+        effectiveOwnerId = targetOwner.id;
+      }
       const doc = await store.createDocument({
         title: request.body?.title,
         parentId,
         spaceOwnerId: targetSpace,
-        ownerId: user.id,
+        ownerId: effectiveOwnerId,
+        tags: request.body?.tags,
         visibility: parentMeta ? parentMeta.visibility : undefined,
         acl: parentMeta ? parentMeta.acl : undefined,
         content: request.body?.content
@@ -663,6 +675,7 @@ app.put<{
     title?: string;
     tags?: string[];
     content?: ProseMirrorNode;
+    updatedBy?: string;
     authorName?: string;
     snapshotMessage?: string;
     baseRevision?: number;
@@ -677,11 +690,20 @@ app.put<{
       await collabHub.flushRoom(auth.docId);
     }
     const prevMeta = await store.readRawMeta(auth.docId);
+    let effectiveUpdatedBy = auth.user.id;
+    if (auth.user.role === "admin" && request.body?.updatedBy) {
+      const targetUpdater = (await store.listUsers()).find(
+        (u) => u.id === request.body?.updatedBy && u.spaceType !== "public"
+      );
+      if (targetUpdater) {
+        effectiveUpdatedBy = targetUpdater.id;
+      }
+    }
     const updated = await store.updateDocument(auth.docId, {
       title: request.body?.title,
       tags: request.body?.tags,
       content: activeCollab && !request.body?.force ? undefined : request.body?.content,
-      updatedBy: auth.user.id,
+      updatedBy: effectiveUpdatedBy,
       baseRevision: activeCollab ? undefined : request.body?.baseRevision,
       force: request.body?.force
     });
