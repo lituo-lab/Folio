@@ -544,20 +544,22 @@ body,
 
 .folio-prosemirror .ProseMirror code {
   font-family: var(--font-mono);
-  font-size: 13px;
-  background: rgba(17, 25, 37, 0.04);
-  border: 1px solid rgba(17, 25, 37, 0.06);
-  color: rgba(17, 25, 37, 0.82);
-  padding: 1px 5px;
+  font-size: 0.875em;
+  background: rgba(17, 25, 37, 0.055);
+  border: none;
+  color: #2f3846;
+  padding: 0.14em 0.4em;
   border-radius: 4px;
+  font-variant-ligatures: none;
 }
 
 .folio-prosemirror .ProseMirror pre {
-  background: #f6f8fa;
-  color: #24292f;
+  background: #f7f8fa;
+  color: #2b3441;
   padding: 14px 16px;
   border-radius: 8px;
   overflow-x: auto;
+  tab-size: 4;
 }
 
 .folio-prosemirror .ProseMirror pre code {
@@ -565,6 +567,7 @@ body,
   border: none;
   padding: 0;
   color: inherit;
+  font-size: 13px;
 }
 
 .folio-prosemirror .ProseMirror .tableWrapper {

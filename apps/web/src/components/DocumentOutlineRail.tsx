@@ -13,7 +13,17 @@ interface DocumentOutlineRailProps {
 export function DocumentOutlineRail(props: DocumentOutlineRailProps) {
   const { outline, activeIndex, pinned, onTogglePinned, onSelectHeading } = props;
   const [hoverOpen, setHoverOpen] = useState(false);
+  const [tocScrolling, setTocScrolling] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
+  const scrollTimerRef = useRef<number | null>(null);
+
+  const handleTocScroll = () => {
+    setTocScrolling(true);
+    if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
+    scrollTimerRef.current = window.setTimeout(() => {
+      setTocScrolling(false);
+    }, 650);
+  };
 
   const clearCloseTimer = () => {
     if (closeTimerRef.current !== null) {
@@ -29,7 +39,13 @@ export function DocumentOutlineRail(props: DocumentOutlineRailProps) {
     }, 180);
   };
 
-  useEffect(() => () => clearCloseTimer(), []);
+  useEffect(
+    () => () => {
+      clearCloseTimer();
+      if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
+    },
+    []
+  );
 
   const renderOutlineItems = (closeHoverOnPick: boolean) =>
     outline.length === 0 ? (
@@ -72,7 +88,12 @@ export function DocumentOutlineRail(props: DocumentOutlineRailProps) {
             <X size={13} />
           </button>
         </div>
-        <div className="left-toc-scroll">{renderOutlineItems(false)}</div>
+        <div
+          className={`left-toc-scroll ${tocScrolling ? "is-scrolling" : ""}`}
+          onScroll={handleTocScroll}
+        >
+          {renderOutlineItems(false)}
+        </div>
       </aside>
     );
   }

@@ -231,3 +231,19 @@ export interface TrashDocSummary {
   title: string;
   deletedAt: string;
 }
+
+export interface SharedDocSummary {
+  docId: string;
+  docNumber: number;
+  title: string;
+  spaceOwnerId: string;
+  spaceDisplayName: string;
+  ownerId: string;
+  ownerDisplayName: string;
+  token: string;
+  hasPassword: boolean;
+  allowComment: boolean;
+  expiresAt?: string;
+  isExpired: boolean;
+  updatedAt: string;
+}

@@ -10,7 +10,6 @@ import {
   MoreHorizontal,
   Plus,
   Search,
-  Settings,
   Star,
   Trash2,
   X
@@ -42,7 +41,6 @@ interface SidebarTreeProps {
   onImportMarkdown: (file: File, parentId: string | null) => Promise<void>;
   onOpenShareForDoc: (docId: string) => Promise<void>;
   onSwitchUser: (userId: string) => void;
-  onOpenAccount: () => void;
   onOpenTrash: () => void;
   onSelect: (docId: string) => void;
   onCreate: (parentId: string | null) => void;
@@ -121,7 +119,7 @@ function TreeNodeRow(props: TreeNodeRowProps) {
 
   const editing = renamingDocId === item.id;
   const hasChildren = item.children.length > 0;
-  const isExpanded = expandedMap[item.id] ?? true;
+  const isExpanded = expandedMap[item.id] ?? false;
   const isActive = item.id === activeDocId;
   const isMenuOpen = contextTargetDocId === item.id;
   const isDragging = draggingDocId === item.id;
@@ -331,7 +329,6 @@ export function SidebarTree(props: SidebarTreeProps) {
     onImportMarkdown,
     onOpenShareForDoc,
     onSwitchUser,
-    onOpenAccount,
     onOpenTrash,
     onSelect,
     onCreate,
@@ -348,6 +345,8 @@ export function SidebarTree(props: SidebarTreeProps) {
   const [movingDoc, setMovingDoc] = useState<{ id: string; title: string } | null>(null);
   const [filterQuery, setFilterQuery] = useState("");
   const [showFilter, setShowFilter] = useState(false);
+  const [treeScrolling, setTreeScrolling] = useState(false);
+  const treeScrollTimerRef = useRef<number | null>(null);
   const [draggingDocId, setDraggingDocId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ docId: string; zone: DropZone } | null>(null);
   const sidebarRef = useRef<HTMLElement | null>(null);
@@ -415,8 +414,27 @@ export function SidebarTree(props: SidebarTreeProps) {
     return ids;
   }, [items]);
 
+  useEffect(
+    () => () => {
+      if (treeScrollTimerRef.current !== null) {
+        window.clearTimeout(treeScrollTimerRef.current);
+      }
+    },
+    []
+  );
+
+  const handleTreeScroll = () => {
+    setTreeScrolling(true);
+    if (treeScrollTimerRef.current !== null) {
+      window.clearTimeout(treeScrollTimerRef.current);
+    }
+    treeScrollTimerRef.current = window.setTimeout(() => {
+      setTreeScrolling(false);
+    }, 650);
+  };
+
   const allExpanded = useMemo(
-    () => allBranchIds.length === 0 || allBranchIds.every((id) => expandedMap[id] ?? true),
+    () => allBranchIds.length > 0 && allBranchIds.every((id) => expandedMap[id] ?? false),
     [allBranchIds, expandedMap]
   );
 
@@ -510,7 +528,7 @@ export function SidebarTree(props: SidebarTreeProps) {
   }, [items, filterQuery]);
 
   const handleToggleExpand = (docId: string) => {
-    setExpandedMap((prev) => ({ ...prev, [docId]: !(prev[docId] ?? true) }));
+    setExpandedMap((prev) => ({ ...prev, [docId]: !(prev[docId] ?? false) }));
   };
 
   const handleDropRow = (
@@ -593,15 +611,6 @@ export function SidebarTree(props: SidebarTreeProps) {
               <Home size={14} />
             </button>
           )}
-          <button
-            type="button"
-            className="folio-icon-btn"
-            data-tip={`账号与成员 (${loggedInUser.displayName})`}
-            aria-label="账号与成员"
-            onClick={onOpenAccount}
-          >
-            <Settings size={14} />
-          </button>
         </div>
       </div>
 
@@ -669,7 +678,8 @@ export function SidebarTree(props: SidebarTreeProps) {
       )}
 
       <nav
-        className="tree-scroll"
+        className={`tree-scroll ${treeScrolling ? "is-scrolling" : ""}`}
+        onScroll={handleTreeScroll}
         onContextMenu={(event) => {
           event.preventDefault();
           const { x, y } = clampMenuPos(event.clientX, event.clientY, 160);

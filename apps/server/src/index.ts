@@ -12,7 +12,8 @@ import type {
   DocumentShareConfig,
   DocumentVisibility,
   PermissionRequestRole,
-  ProseMirrorNode
+  ProseMirrorNode,
+  SharedDocSummary
 } from "@folio/shared";
 import { AuthDatabase } from "./authDb.js";
 import { CollabHub } from "./collabHub.js";
@@ -438,6 +439,56 @@ app.get("/api/permission-requests", async (request, reply) => {
   }
   return { items };
 });
+
+app.get<{ Querystring: { scope?: string } }>(
+  "/api/shares",
+  async (request, reply) => {
+    const user = await resolveRequestUser(request);
+    if (!user) {
+      return reply.code(401).send({ error: "请先登录" });
+    }
+    const wantAll = user.role === "admin" && request.query?.scope === "all";
+    const [entries, users] = await Promise.all([
+      Promise.resolve(authDb.listAllShareEntries()),
+      store.listUsers()
+    ]);
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const items: SharedDocSummary[] = [];
+    const nowMs = Date.now();
+    for (const entry of entries) {
+      const rawMeta = await store.readRawMeta(entry.docId).catch(() => null);
+      if (!rawMeta || !rawMeta.share?.enabled || !rawMeta.share.token) continue;
+      if (!wantAll) {
+        if (!AuthDatabase.hasRole(AuthDatabase.resolveEffectiveRole(user, rawMeta), "admin")) {
+          continue;
+        }
+        if (user.role === "admin" && rawMeta.ownerId !== user.id && rawMeta.spaceOwnerId !== user.id) {
+          continue;
+        }
+      }
+      const spaceUser = userMap.get(rawMeta.spaceOwnerId);
+      const ownerUser = userMap.get(rawMeta.ownerId);
+      const expiresAt = rawMeta.share.expiresAt || undefined;
+      const isExpired = Boolean(expiresAt && Date.parse(expiresAt) < nowMs);
+      items.push({
+        docId: rawMeta.id,
+        docNumber: rawMeta.docNumber,
+        title: rawMeta.title,
+        spaceOwnerId: rawMeta.spaceOwnerId,
+        spaceDisplayName: spaceUser?.displayName || rawMeta.spaceOwnerId,
+        ownerId: rawMeta.ownerId,
+        ownerDisplayName: ownerUser?.displayName || rawMeta.ownerId,
+        token: rawMeta.share.token,
+        hasPassword: Boolean(rawMeta.share.passwordHash),
+        allowComment: Boolean(rawMeta.share.allowComment),
+        expiresAt,
+        isExpired,
+        updatedAt: rawMeta.updatedAt
+      });
+    }
+    return { items };
+  }
+);
 
 app.get<{ Params: { id: string } }>(
   "/api/docs/:id/permission-requests",
@@ -1426,12 +1477,20 @@ app.get<{ Params: { docId: string } }>(
 if (existsSync(path.join(webDistDir, "index.html"))) {
   await app.register(fastifyStatic, {
     root: webDistDir,
-    prefix: "/"
+    prefix: "/",
+    setHeaders(res, filePath) {
+      if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+        res.header("Cache-Control", "public, max-age=31536000, immutable");
+      } else if (filePath.endsWith("index.html")) {
+        res.header("Cache-Control", "no-cache");
+      }
+    }
   });
   app.setNotFoundHandler(async (request, reply) => {
     if (request.url.startsWith("/api/") || request.url.startsWith("/collab/")) {
       return reply.code(404).send({ error: "Not found" });
     }
+    reply.header("Cache-Control", "no-cache");
     return reply.sendFile("index.html");
   });
 }

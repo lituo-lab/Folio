@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { mergeAttributes, Node } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
+import { common, createLowlight } from "lowlight";
 import {
   Check,
   Copy,
@@ -12,9 +13,70 @@ import {
   FileSpreadsheet,
   FileText,
   Paperclip,
+  WrapText,
   X
 } from "lucide-react";
 import { copyTextWithFallback } from "../utils/clipboard";
+
+const fileLowlight = createLowlight(common);
+
+const EXT_TO_LANG: Record<string, string> = {
+  c: "c",
+  h: "c",
+  cc: "cpp",
+  cpp: "cpp",
+  cxx: "cpp",
+  hpp: "cpp",
+  hxx: "cpp",
+  py: "python",
+  ts: "typescript",
+  tsx: "typescript",
+  js: "javascript",
+  jsx: "javascript",
+  mjs: "javascript",
+  json: "json",
+  yaml: "yaml",
+  yml: "yaml",
+  sh: "bash",
+  bash: "bash",
+  sql: "sql",
+  rs: "rust",
+  go: "go",
+  xml: "xml",
+  html: "xml",
+  css: "css",
+  md: "markdown",
+  m: "matlab"
+};
+
+interface HastNodeLike {
+  type: string;
+  value?: string;
+  tagName?: string;
+  properties?: { className?: string[] };
+  children?: HastNodeLike[];
+}
+
+function renderHastNode(node: HastNodeLike, key: string): ReactNode {
+  if (node.type === "text") {
+    return node.value ?? "";
+  }
+  if (node.type === "element" && node.tagName) {
+    const className = Array.isArray(node.properties?.className)
+      ? node.properties.className.join(" ")
+      : undefined;
+    const Tag = node.tagName as keyof React.JSX.IntrinsicElements;
+    return (
+      <Tag key={key} className={className}>
+        {(node.children ?? []).map((child, idx) => renderHastNode(child, `${key}-${idx}`))}
+      </Tag>
+    );
+  }
+  if (Array.isArray(node.children)) {
+    return node.children.map((child, idx) => renderHastNode(child, `${key}-${idx}`));
+  }
+  return null;
+}
 
 export function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) {
@@ -119,6 +181,24 @@ function FileAttachmentView(props: NodeViewProps) {
   const [textLoading, setTextLoading] = useState(false);
   const [textError, setTextError] = useState<string | null>(null);
   const [copiedText, setCopiedText] = useState(false);
+  const [wrapText, setWrapText] = useState(false);
+
+  const fileExt = name.split(".").pop()?.toLowerCase() ?? "";
+  const highlightedNodes = useMemo(() => {
+    if (!textModalOpen || !textContent || textContent.length > 250_000) return null;
+    const lang = EXT_TO_LANG[fileExt];
+    if (!lang || !fileLowlight.registered(lang)) return null;
+    try {
+      const tree = fileLowlight.highlight(lang, textContent) as HastNodeLike;
+      return renderHastNode(tree, "hl");
+    } catch {
+      return null;
+    }
+  }, [textModalOpen, textContent, fileExt]);
+  const lineCount = useMemo(
+    () => (textContent ? textContent.split("\n").length : 0),
+    [textContent]
+  );
 
   useEffect(() => {
     if (!textModalOpen) return;
@@ -226,6 +306,16 @@ function FileAttachmentView(props: NodeViewProps) {
               <div className="file-text-head-actions">
                 <button
                   type="button"
+                  className={`popover-btn ghost ${wrapText ? "active" : ""}`}
+                  disabled={textLoading || Boolean(textError)}
+                  onClick={() => setWrapText((prev) => !prev)}
+                  title="切换自动换行"
+                >
+                  <WrapText size={13} />
+                  <span>{wrapText ? "取消换行" : "自动换行"}</span>
+                </button>
+                <button
+                  type="button"
                   className="popover-btn primary"
                   disabled={textLoading || Boolean(textError)}
                   onClick={() => {
@@ -260,9 +350,18 @@ function FileAttachmentView(props: NodeViewProps) {
               ) : textError ? (
                 <div className="login-error">{textError}</div>
               ) : (
-                <pre className="file-text-pre">
-                  <code>{textContent}</code>
-                </pre>
+                <div className={`file-text-code-shell ${wrapText ? "is-wrapped" : ""}`}>
+                  {!wrapText && lineCount > 0 && (
+                    <div className="code-line-numbers file-text-lines" aria-hidden="true">
+                      {Array.from({ length: lineCount }, (_, idx) => (
+                        <span key={idx + 1}>{idx + 1}</span>
+                      ))}
+                    </div>
+                  )}
+                  <pre className="file-text-pre">
+                    <code>{highlightedNodes ?? textContent}</code>
+                  </pre>
+                </div>
               )}
             </div>
           </div>

@@ -314,8 +314,8 @@ export function EditorToolbar(props: EditorToolbarProps) {
         {btn("撤销", () => editor.chain().focus().undo().run(), <FormatUndoIcon />, false, !editor.can().undo())}
         {btn("重做", () => editor.chain().focus().redo().run(), <FormatRedoIcon />, false, !editor.can().redo())}
         {btn(
-          "清除格式",
-          () => editor.chain().focus().unsetAllMarks().clearNodes().run(),
+          "清除文字样式",
+          () => editor.chain().focus().unsetAllMarks().run(),
           <FormatClearIcon />
         )}
 

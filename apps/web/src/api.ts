@@ -13,6 +13,7 @@ import type {
   ProseMirrorNode,
   PublicSharePayload,
   SearchResultItem,
+  SharedDocSummary,
   SpaceHomePayload,
   TrashDocSummary,
   TreeItemSummary,
@@ -603,4 +604,11 @@ export async function resolvePermissionRequest(
     method: "POST",
     body: JSON.stringify(payload)
   });
+}
+
+export async function fetchManagedShares(scope: "mine" | "all" = "mine"): Promise<SharedDocSummary[]> {
+  const data = await requestJson<{ items: SharedDocSummary[] }>(
+    `/api/shares?scope=${encodeURIComponent(scope)}`
+  );
+  return data.items;
 }

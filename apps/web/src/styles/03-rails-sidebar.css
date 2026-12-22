@@ -985,24 +985,24 @@
 .code-block-body {
   display: flex;
   align-items: stretch;
-  background: #f4f6f9;
+  background: #f7f8fa;
 }
 
 .code-line-numbers {
   display: flex;
   flex-direction: column;
-  padding: 14px 10px 14px 14px;
-  border-right: 1px solid #e4e8ee;
-  background: #eff2f6;
-  color: rgba(17, 25, 37, 0.42);
+  padding: 14px 8px 14px 14px;
+  border-right: none;
+  background: transparent;
+  color: rgba(17, 25, 37, 0.32);
   font-family: var(--font-mono);
-  font-size: 13px;
-  line-height: 21px;
+  font-size: 12.5px;
+  line-height: 1.65;
   text-align: right;
   user-select: none;
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
-  min-width: 38px;
+  min-width: 36px;
 }
 
 .code-block-body pre.code-block-pre {
@@ -1383,8 +1383,42 @@
   cursor: pointer;
 }
 
+@property --folio-sb-alpha {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
 .tree-scroll {
   padding: 4px 6px 20px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  --folio-sb-alpha: 0;
+  scrollbar-color: rgba(17, 25, 37, var(--folio-sb-alpha)) transparent;
+  transition: --folio-sb-alpha 0.28s ease;
+}
+
+.tree-scroll:hover,
+.tree-scroll:focus-within,
+.tree-scroll.is-scrolling {
+  --folio-sb-alpha: 0.14;
+}
+
+.tree-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.tree-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.tree-scroll::-webkit-scrollbar-thumb {
+  background: rgba(17, 25, 37, var(--folio-sb-alpha));
+  border-radius: 999px;
+}
+
+.tree-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(17, 25, 37, 0.26);
 }
 
 .tree-branch {

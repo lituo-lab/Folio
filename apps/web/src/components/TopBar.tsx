@@ -8,10 +8,12 @@ import {
   CloudOff,
   Download,
   Eye,
+  Globe,
   History,
   Home,
   Keyboard,
   ListTree,
+  LogOut,
   Maximize2,
   MessageSquare,
   Minimize2,
@@ -21,12 +23,13 @@ import {
   Pencil,
   Printer,
   Search,
+  Settings,
   Share2,
   Star,
   Trash2,
   X
 } from "lucide-react";
-import type { DocumentRecord, PermissionRequestItem, PermissionRequestRole } from "@folio/shared";
+import type { DocumentRecord, PermissionRequestItem, PermissionRequestRole, UserProfile } from "@folio/shared";
 import type { FavoriteDocEntry } from "./SearchModal";
 
 export type SaveStatusKind =
@@ -61,8 +64,13 @@ interface TopBarProps {
   moreMenuOpen: boolean;
   isFavorite: boolean;
   pendingApprovals: PermissionRequestItem[];
+  currentUser: UserProfile;
   onToggleLeftSidebar: () => void;
   onOpenSpaceHome: () => void;
+  onOpenMyHome: () => void;
+  onOpenShares: () => void;
+  onOpenAccount: () => void;
+  onLogout: () => void;
   onFocusCollabPeer: (clientId: number) => void;
   onResolveApproval: (
     requestId: string,
@@ -110,8 +118,13 @@ export function TopBar(props: TopBarProps) {
     moreMenuOpen,
     isFavorite,
     pendingApprovals,
+    currentUser,
     onToggleLeftSidebar,
     onOpenSpaceHome,
+    onOpenMyHome,
+    onOpenShares,
+    onOpenAccount,
+    onLogout,
     onFocusCollabPeer,
     onResolveApproval,
     onSelectDoc,
@@ -132,9 +145,11 @@ export function TopBar(props: TopBarProps) {
   } = props;
 
   const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [roleOverrides, setRoleOverrides] = useState<Record<string, PermissionRequestRole>>({});
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const approvalsAnchorRef = useRef<HTMLDivElement | null>(null);
+  const userMenuAnchorRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!approvalsOpen) return;
@@ -146,6 +161,24 @@ export function TopBar(props: TopBarProps) {
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [approvalsOpen]);
+
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const onDown = (event: MouseEvent) => {
+      if (!userMenuAnchorRef.current?.contains(event.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setUserMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [userMenuOpen]);
 
   const showSavePill =
     Boolean(activeDoc) &&
@@ -587,6 +620,84 @@ export function TopBar(props: TopBarProps) {
                   </button>
                 </>
               )}
+            </div>
+          )}
+        </div>
+
+        <div className="topbar-user-anchor" ref={userMenuAnchorRef}>
+          <button
+            type="button"
+            className={`topbar-user-btn ${userMenuOpen ? "active" : ""}`}
+            aria-label="个人菜单"
+            data-tip={`${currentUser.displayName} (@${currentUser.username})`}
+            onClick={() => setUserMenuOpen((prev) => !prev)}
+          >
+            <span
+              className="topbar-user-avatar"
+              style={{ backgroundColor: currentUser.color || "#2563eb" }}
+            >
+              {currentUser.displayName.slice(0, 1)}
+            </span>
+          </button>
+          {userMenuOpen && (
+            <div className="topbar-more-menu topbar-user-menu" role="menu">
+              <div className="topbar-user-head">
+                <span
+                  className="topbar-user-avatar lg"
+                  style={{ backgroundColor: currentUser.color || "#2563eb" }}
+                >
+                  {currentUser.displayName.slice(0, 1)}
+                </span>
+                <div className="topbar-user-meta">
+                  <div className="topbar-user-name">{currentUser.displayName}</div>
+                  <div className="topbar-user-sub">
+                    @{currentUser.username} · {currentUser.role === "admin" ? "管理员" : "成员"}
+                  </div>
+                </div>
+              </div>
+              <div className="tree-menu-divider" />
+              <button
+                type="button"
+                onClick={() => {
+                  setUserMenuOpen(false);
+                  onOpenMyHome();
+                }}
+              >
+                <Home size={13} />
+                <span>我的空间主页</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUserMenuOpen(false);
+                  onOpenShares();
+                }}
+              >
+                <Globe size={13} />
+                <span>外链分享管理</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUserMenuOpen(false);
+                  onOpenAccount();
+                }}
+              >
+                <Settings size={13} />
+                <span>账号与成员管理</span>
+              </button>
+              <div className="tree-menu-divider" />
+              <button
+                type="button"
+                className="danger"
+                onClick={() => {
+                  setUserMenuOpen(false);
+                  onLogout();
+                }}
+              >
+                <LogOut size={13} />
+                <span>退出登录</span>
+              </button>
             </div>
           )}
         </div>

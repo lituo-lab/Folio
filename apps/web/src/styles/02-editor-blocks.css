@@ -1,10 +1,10 @@
 /* Enhanced Code Block + lowlight syntax tokens */
 .folio-code-block {
   margin: 14px 0;
-  border-radius: 8px;
+  border-radius: 9px;
   overflow: hidden;
-  border: 1px solid #e2e6ec;
-  background: #f4f6f9;
+  border: 1px solid #e6e9ef;
+  background: #f7f8fa;
 }
 
 .code-block-header {
@@ -12,8 +12,8 @@
   align-items: center;
   justify-content: space-between;
   padding: 5px 10px 5px 12px;
-  background: #edf0f5;
-  border-bottom: 1px solid #e2e6ec;
+  background: #f1f3f7;
+  border-bottom: 1px solid #e8ebf1;
 }
 
 .code-lang-select {
@@ -63,40 +63,41 @@
 .folio-prosemirror .ProseMirror .folio-code-block pre.code-block-pre {
   margin: 0;
   border-radius: 0;
-  background: #f4f6f9;
-  color: #24292f;
+  background: #f7f8fa;
+  color: #2b3441;
   font-size: 13px;
-  line-height: 21px;
-  padding: 14px 16px;
+  line-height: 1.65;
+  padding: 14px 16px 14px 12px;
+  tab-size: 4;
 }
 
 .hljs-keyword,
 .hljs-selector-tag,
 .hljs-meta {
-  color: #cf222e;
+  color: #6f42a8;
 }
 
 .hljs-string,
 .hljs-attr,
 .hljs-doctag {
-  color: #0a3069;
+  color: #2f6f4f;
 }
 
 .hljs-number,
 .hljs-literal,
 .hljs-variable,
 .hljs-template-variable {
-  color: #0550ae;
+  color: #245ca8;
 }
 
 .hljs-title,
 .hljs-function,
 .hljs-section {
-  color: #8250df;
+  color: #35599c;
 }
 
 .hljs-comment {
-  color: #6e7781;
+  color: #8490a0;
   font-style: italic;
 }
 
@@ -104,7 +105,7 @@
 .hljs-built_in,
 .hljs-symbol,
 .hljs-params {
-  color: #953800;
+  color: #7c5832;
 }
 
 /* Callout & Inline Tag */
@@ -738,22 +739,45 @@
   min-height: 0;
   overflow: auto;
   padding: 14px 18px;
-  background: #f8f9fb;
+  background: #f7f8fa;
+}
+
+.file-text-code-shell {
+  display: flex;
+  align-items: stretch;
+  border-radius: 9px;
+  border: 1px solid #e6e9ef;
+  background: #f7f8fa;
+  overflow-x: auto;
+}
+
+.file-text-lines {
+  padding: 14px 10px 14px 14px;
+  line-height: 1.65;
 }
 
 .file-text-pre {
+  flex: 1;
+  min-width: 0;
   margin: 0;
-  padding: 14px 16px;
-  border-radius: 8px;
-  background: #ffffff;
-  border: 1px solid #e9ebef;
+  padding: 14px 16px 14px 12px;
+  border-radius: 0;
+  background: #f7f8fa;
+  border: none;
   font-family: var(--font-mono);
   font-size: 13px;
-  line-height: 1.6;
-  color: rgba(17, 25, 37, 0.88);
+  line-height: 1.65;
+  color: #2b3441;
   white-space: pre;
   overflow-x: auto;
+  tab-size: 4;
   user-select: text;
+}
+
+.file-text-code-shell.is-wrapped .file-text-pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding-left: 16px;
 }
 .folio-doc-link {
   display: inline-block;

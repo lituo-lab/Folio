@@ -478,6 +478,17 @@ export class AuthDatabase {
     return row?.doc_id ?? null;
   }
 
+  listAllShareEntries(): Array<{ token: string; docId: string; updatedAt: string }> {
+    const rows = this.db
+      .prepare("SELECT token, doc_id, updated_at FROM share_index ORDER BY updated_at DESC")
+      .all() as Array<{ token: string; doc_id: string; updated_at: string }>;
+    return rows.map((row) => ({
+      token: row.token,
+      docId: row.doc_id,
+      updatedAt: row.updated_at
+    }));
+  }
+
   listUserDocIds(userId: string, kind: "favorite" | "recent", limit = 20): Array<{ docId: string; updatedAt: string }> {
     const rows = this.db
       .prepare(

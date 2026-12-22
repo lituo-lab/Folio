@@ -86,34 +86,46 @@ function flattenVisibleTree(nodes: TreeItemSummary[]): SpaceHomeDocSummary[] {
   return out;
 }
 
-function HomeTreeList(props: {
+function countDescendants(node: TreeItemSummary): number {
+  let count = 0;
+  for (const child of node.children) {
+    count += 1 + countDescendants(child);
+  }
+  return count;
+}
+
+function HomeDirectoryPreview(props: {
   nodes: TreeItemSummary[];
-  depth?: number;
+  expanded: boolean;
   onSelectDoc: (docId: string) => void;
 }) {
-  const { nodes, depth = 0, onSelectDoc } = props;
+  const { nodes, expanded, onSelectDoc } = props;
+  const shown = expanded ? nodes : nodes.slice(0, 10);
   return (
-    <ul className="space-home-tree-list" style={{ paddingLeft: depth > 0 ? "18px" : "0" }}>
-      {nodes.map((node) => (
-        <li key={node.id} className="space-home-tree-item">
-          <button
-            type="button"
-            className="space-home-tree-row"
-            onClick={() => onSelectDoc(node.id)}
-          >
-            <FileText size={13} className="space-home-doc-icon" />
-            <span className="space-home-tree-title">{node.title}</span>
-            <span className="space-home-doc-num">#{node.docNumber}</span>
-            <span className={`space-home-vis-tag vis-${node.visibility ?? "private"}`}>
-              {VISIBILITY_LABEL[node.visibility ?? "private"]}
-            </span>
-            <span className="space-home-doc-time">{formatShortDate(node.updatedAt)}</span>
-          </button>
-          {node.children.length > 0 && (
-            <HomeTreeList nodes={node.children} depth={depth + 1} onSelectDoc={onSelectDoc} />
-          )}
-        </li>
-      ))}
+    <ul className="space-home-tree-list" style={{ paddingLeft: "0" }}>
+      {shown.map((node) => {
+        const subCount = countDescendants(node);
+        return (
+          <li key={node.id} className="space-home-tree-item">
+            <button
+              type="button"
+              className="space-home-tree-row"
+              onClick={() => onSelectDoc(node.id)}
+            >
+              <FileText size={13} className="space-home-doc-icon" />
+              <span className="space-home-tree-title">{node.title}</span>
+              {subCount > 0 && (
+                <span className="space-home-subcount">含 {subCount} 篇</span>
+              )}
+              <span className="space-home-doc-num">#{node.docNumber}</span>
+              <span className={`space-home-vis-tag vis-${node.visibility ?? "private"}`}>
+                {VISIBILITY_LABEL[node.visibility ?? "private"]}
+              </span>
+              <span className="space-home-doc-time">{formatShortDate(node.updatedAt)}</span>
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -135,10 +147,12 @@ export function SpaceHomeView(props: SpaceHomeViewProps) {
   const [pinPickerOpen, setPinPickerOpen] = useState(false);
   const [pinnedDraft, setPinnedDraft] = useState<string[]>(home.meta.pinnedDocIds ?? []);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [dirExpanded, setDirExpanded] = useState(false);
 
   useEffect(() => {
     setEditing(false);
     setPinPickerOpen(false);
+    setDirExpanded(false);
     setSubtitleDraft(home.meta.subtitle ?? "");
     setPinnedDraft(home.meta.pinnedDocIds ?? []);
   }, [home.owner.id, home.meta.subtitle, home.meta.pinnedDocIds]);
@@ -482,15 +496,28 @@ export function SpaceHomeView(props: SpaceHomeViewProps) {
           <div className="space-home-card-header">
             <span className="space-home-card-title">
               <FolderTree size={14} />
-              <span>全部可见 Wiki ({home.visibleDocCount})</span>
+              <span>根目录概览（共 {home.visibleDocCount} 篇可见）</span>
             </span>
+            {home.visibleTree.length > 10 && (
+              <button
+                type="button"
+                className="space-home-inline-btn"
+                onClick={() => setDirExpanded((prev) => !prev)}
+              >
+                {dirExpanded ? "收起" : `展开全部 (${home.visibleTree.length})`}
+              </button>
+            )}
           </div>
           {home.visibleTree.length === 0 ? (
             <div className="space-home-empty-hint">
               {canCreateInSpace ? "点击右上角「新建文档」开始沉淀知识。" : "对方暂无向你开放的文档。"}
             </div>
           ) : (
-            <HomeTreeList nodes={home.visibleTree} onSelectDoc={onSelectDoc} />
+            <HomeDirectoryPreview
+              nodes={home.visibleTree}
+              expanded={dirExpanded}
+              onSelectDoc={onSelectDoc}
+            />
           )}
         </section>
       </div>
