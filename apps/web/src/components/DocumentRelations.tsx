@@ -41,34 +41,17 @@ function extractDocLinks(node: ProseMirrorNode, output: Map<string, string>): vo
 }
 
 function extractExternalLinks(node: ProseMirrorNode, output: Map<string, string>): void {
-  const scanText = (text: string) => {
-    const urlRegex = /https?:\/\/[^\s<>"'）)】\]]+/g;
-    const matches = text.match(urlRegex);
-    if (matches) {
-      for (const url of matches) {
-        if (!output.has(url)) {
-          output.set(url, url);
-        }
-      }
-    }
-  };
-
   const labelText = node.type === "text" && node.text ? node.text.trim() : "";
-  let hasExplicitLinkMark = false;
   for (const mark of node.marks ?? []) {
     if (mark.type === "link" && mark.attrs?.href) {
       const href = String(mark.attrs.href);
       if (href.startsWith("http://") || href.startsWith("https://")) {
-        hasExplicitLinkMark = true;
         const prev = output.get(href);
         if (!prev || prev === href) {
           output.set(href, labelText || href);
         }
       }
     }
-  }
-  if (!hasExplicitLinkMark && node.type === "text" && node.text) {
-    scanText(node.text);
   }
   if (node.type === "link" && node.attrs?.href) {
     const href = String(node.attrs.href);

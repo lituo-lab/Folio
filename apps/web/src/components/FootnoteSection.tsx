@@ -1,3 +1,4 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CornerUpLeft, Trash2 } from "lucide-react";
 import type { FootnoteSummary } from "../editor/footnote";
 
@@ -5,9 +6,9 @@ interface FootnoteSectionProps {
   footnotes: FootnoteSummary[];
   activeFootnoteId: string | null;
   readOnly?: boolean;
-  onUpdateFootnote: (pos: number, nextContent: string) => void;
+  onUpdateFootnote: (id: string, nextContent: string) => void;
   onJumpToFootnote: (pos: number) => void;
-  onDeleteFootnote: (pos: number) => void;
+  onDeleteFootnote: (id: string) => void;
 }
 
 function renderRichFootnoteText(text: string): React.ReactNode {
@@ -20,7 +21,7 @@ function renderRichFootnoteText(text: string): React.ReactNode {
     return (
       <p key={lineIndex} className="folio-fn-line">
         {parts.map((part, partIndex) =>
-          urlRegex.test(part) ? (
+          /^https?:\/\//.test(part) ? (
             <a
               key={partIndex}
               href={part}
@@ -37,6 +38,111 @@ function renderRichFootnoteText(text: string): React.ReactNode {
       </p>
     );
   });
+}
+
+function FootnoteRow(props: {
+  item: FootnoteSummary;
+  isHighlighted: boolean;
+  readOnly: boolean;
+  onUpdateFootnote: (id: string, nextContent: string) => void;
+  onJumpToFootnote: (pos: number) => void;
+  onDeleteFootnote: (id: string) => void;
+}) {
+  const { item, isHighlighted, readOnly, onUpdateFootnote, onJumpToFootnote, onDeleteFootnote } =
+    props;
+  const [draft, setDraft] = useState(item.content);
+  const focusedRef = useRef(false);
+  const composingRef = useRef(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (!focusedRef.current && !composingRef.current) {
+      setDraft(item.content);
+    }
+  }, [item.content]);
+
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [draft, readOnly]);
+
+  return (
+    <li
+      id={`folio-fn-${item.id}`}
+      className={`folio-footnote-row ${isHighlighted ? "highlighted" : ""}`}
+    >
+      <button
+        type="button"
+        className="folio-fn-num"
+        title="跳回正文角标处"
+        onClick={() => onJumpToFootnote(item.pos)}
+      >
+        [{item.index}]
+      </button>
+
+      <div className="folio-fn-body">
+        {readOnly ? (
+          <div className="folio-fn-readonly">{renderRichFootnoteText(item.content)}</div>
+        ) : (
+          <textarea
+            ref={textareaRef}
+            className="folio-fn-textarea"
+            rows={1}
+            value={draft}
+            placeholder="填写脚注说明或参考链接..."
+            onFocus={() => {
+              focusedRef.current = true;
+            }}
+            onBlur={() => {
+              focusedRef.current = false;
+              if (draft !== item.content) {
+                onUpdateFootnote(item.id, draft);
+              }
+            }}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={(event) => {
+              composingRef.current = false;
+              const nextValue = event.currentTarget.value;
+              setDraft(nextValue);
+              onUpdateFootnote(item.id, nextValue);
+            }}
+            onChange={(event) => {
+              const nextValue = event.target.value;
+              setDraft(nextValue);
+              if (!composingRef.current) {
+                onUpdateFootnote(item.id, nextValue);
+              }
+            }}
+          />
+        )}
+      </div>
+
+      <div className="folio-fn-actions">
+        <button
+          type="button"
+          className="folio-fn-action-btn"
+          title="返回正文引用位置"
+          onClick={() => onJumpToFootnote(item.pos)}
+        >
+          <CornerUpLeft size={12} />
+        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            className="folio-fn-action-btn danger"
+            title="删除此脚注"
+            onClick={() => onDeleteFootnote(item.id)}
+          >
+            <Trash2 size={12} />
+          </button>
+        )}
+      </div>
+    </li>
+  );
 }
 
 export function FootnoteSection(props: FootnoteSectionProps) {
@@ -59,55 +165,15 @@ export function FootnoteSection(props: FootnoteSectionProps) {
       <div className="folio-footnote-heading">脚注</div>
       <ol className="folio-footnote-list">
         {footnotes.map((item) => (
-          <li
-            key={`${item.id}-${item.pos}`}
-            id={`folio-fn-${item.id}`}
-            className={`folio-footnote-row ${activeFootnoteId === item.id ? "highlighted" : ""}`}
-          >
-            <button
-              type="button"
-              className="folio-fn-num"
-              title="跳回正文角标处"
-              onClick={() => onJumpToFootnote(item.pos)}
-            >
-              [{item.index}]
-            </button>
-
-            <div className="folio-fn-body">
-              {readOnly ? (
-                <div className="folio-fn-readonly">{renderRichFootnoteText(item.content)}</div>
-              ) : (
-                <textarea
-                  className="folio-fn-textarea"
-                  rows={Math.max(1, Math.min(6, item.content.split("\n").length))}
-                  value={item.content}
-                  placeholder="填写脚注说明、推导口径或参考链接..."
-                  onChange={(event) => onUpdateFootnote(item.pos, event.target.value)}
-                />
-              )}
-            </div>
-
-            <div className="folio-fn-actions">
-              <button
-                type="button"
-                className="folio-fn-action-btn"
-                title="返回正文引用位置"
-                onClick={() => onJumpToFootnote(item.pos)}
-              >
-                <CornerUpLeft size={12} />
-              </button>
-              {!readOnly && (
-                <button
-                  type="button"
-                  className="folio-fn-action-btn danger"
-                  title="删除此脚注"
-                  onClick={() => onDeleteFootnote(item.pos)}
-                >
-                  <Trash2 size={12} />
-                </button>
-              )}
-            </div>
-          </li>
+          <FootnoteRow
+            key={item.id}
+            item={item}
+            isHighlighted={activeFootnoteId === item.id}
+            readOnly={readOnly}
+            onUpdateFootnote={onUpdateFootnote}
+            onJumpToFootnote={onJumpToFootnote}
+            onDeleteFootnote={onDeleteFootnote}
+          />
         ))}
       </ol>
     </section>

@@ -233,9 +233,9 @@ app.post<{
       const targetIsPublic = await store.isPublicSpace(targetSpace);
       const canCreateInParent =
         Boolean(parentMeta) &&
-        AuthDatabase.hasRole(AuthDatabase.resolveEffectiveRole(user, parentMeta!), "editor");
+        AuthDatabase.hasRole(AuthDatabase.resolveEffectiveRole(user, parentMeta!), "admin");
       if (user.role !== "admin" && targetSpace !== user.id && !targetIsPublic && !canCreateInParent) {
-        return reply.code(403).send({ error: "无权在该空间或父文档下新建文档" });
+        return reply.code(403).send({ error: "仅文档管理者或空间所有者可在该文档下新建子文档" });
       }
       let effectiveOwnerId = user.id;
       if (user.role === "admin" && request.body?.ownerId && request.body.ownerId !== user.id) {
@@ -318,6 +318,38 @@ app.get<{ Params: { id: string } }>("/api/docs/:id", async (request, reply) => {
   } catch (error) {
     return reply.code(400).send({
       error: error instanceof Error ? error.message : "Invalid document id"
+    });
+  }
+});
+
+app.get<{ Params: { id: string } }>("/api/docs/:id/export-md", async (request, reply) => {
+  try {
+    const auth = await authorizeDoc(request, reply, request.params.id, "viewer");
+    if (!auth) return;
+    if (collabHub.hasActiveRoom(auth.docId)) {
+      await collabHub.flushRoom(auth.docId);
+    }
+    const doc = await store.getDocument(auth.docId);
+    if (!doc) {
+      return reply.code(404).send({ error: "Document not found" });
+    }
+    const safeName =
+      (doc.meta.title || `doc-${doc.meta.docNumber}`)
+        .replace(/[\\/:*?"<>|\r\n]+/g, "_")
+        .trim()
+        .slice(0, 64) || `doc-${doc.meta.docNumber}`;
+    const markdownText = serializeDocToMarkdown(doc.meta.title, doc.content);
+    const mdBuffer = Buffer.from(markdownText, "utf8");
+    reply.header("Content-Type", "text/markdown; charset=utf-8");
+    reply.header(
+      "Content-Disposition",
+      `attachment; filename*=UTF-8''${encodeURIComponent(`${safeName}.md`)}`
+    );
+    reply.header("Content-Length", String(mdBuffer.length));
+    return reply.send(mdBuffer);
+  } catch (error) {
+    return reply.code(400).send({
+      error: error instanceof Error ? error.message : "导出 Markdown 失败"
     });
   }
 });

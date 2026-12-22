@@ -62,6 +62,7 @@ interface SidebarContextMenuProps {
   onStartMoveDoc: (doc: { id: string; title: string }) => void;
   onMoveToRoot: (docId: string) => void;
   onOpenShareForDoc: (docId: string) => Promise<void>;
+  onExportDocMd: (docId: string, title: string, docNumber: number) => Promise<void>;
   onExportDocMarkdown: (docId: string, title: string, docNumber: number) => Promise<void>;
   onDeleteDoc: (docId: string, title: string) => void;
   onOpenFavoriteDoc: (docId: string) => void;
@@ -86,6 +87,7 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
     onStartMoveDoc,
     onMoveToRoot,
     onOpenShareForDoc,
+    onExportDocMd,
     onExportDocMarkdown,
     onDeleteDoc,
     onOpenFavoriteDoc,
@@ -115,7 +117,7 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
                     : "团队可编辑"}
             </span>
           </div>
-          {contextMenu.doc.canEdit !== false && (
+          {contextMenu.doc.canManage === true && (
             <button
               type="button"
               onClick={() => {
@@ -139,7 +141,7 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
             <Copy size={12} />
             <span>复制文档副本</span>
           </button>
-          {contextMenu.doc.canEdit !== false && (
+          {contextMenu.doc.canManage === true && (
             <button
               type="button"
               onClick={() => {
@@ -183,42 +185,48 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
               {favoriteIds.has(contextMenu.doc.id) ? "取消星标收藏" : "加入星标收藏"}
             </span>
           </button>
-          <div className="tree-menu-divider" />
-          <button
-            type="button"
-            onClick={() => {
-              const target = contextMenu.doc;
-              onClose();
-              onStartMoveDoc({ id: target.id, title: target.title });
-            }}
-          >
-            <FolderInput size={12} />
-            <span>移动到...</span>
-          </button>
-          {contextMenu.depth > 0 && (
+          {contextMenu.doc.canEdit !== false && (
+            <>
+              <div className="tree-menu-divider" />
+              <button
+                type="button"
+                onClick={() => {
+                  const target = contextMenu.doc;
+                  onClose();
+                  onStartMoveDoc({ id: target.id, title: target.title });
+                }}
+              >
+                <FolderInput size={12} />
+                <span>移动到...</span>
+              </button>
+              {contextMenu.depth > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = contextMenu.doc;
+                    onClose();
+                    onMoveToRoot(target.id);
+                  }}
+                >
+                  <ArrowUpRight size={12} />
+                  <span>移到顶层目录</span>
+                </button>
+              )}
+            </>
+          )}
+          {contextMenu.doc.canManage === true && (
             <button
               type="button"
               onClick={() => {
                 const target = contextMenu.doc;
                 onClose();
-                onMoveToRoot(target.id);
+                void onOpenShareForDoc(target.id);
               }}
             >
-              <ArrowUpRight size={12} />
-              <span>移到顶层目录</span>
+              <Shield size={12} />
+              <span>权限与分享</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              const target = contextMenu.doc;
-              onClose();
-              void onOpenShareForDoc(target.id);
-            }}
-          >
-            <Shield size={12} />
-            <span>权限与分享</span>
-          </button>
           <button
             type="button"
             onClick={() => {
@@ -247,25 +255,40 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
             onClick={() => {
               const target = contextMenu.doc;
               onClose();
+              void onExportDocMd(target.id, target.title, target.docNumber);
+            }}
+          >
+            <Download size={12} />
+            <span>导出 Markdown (.md)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const target = contextMenu.doc;
+              onClose();
               void onExportDocMarkdown(target.id, target.title, target.docNumber);
             }}
           >
             <Download size={12} />
             <span>导出压缩包 (.zip)</span>
           </button>
-          <div className="tree-menu-divider" />
-          <button
-            type="button"
-            className="danger"
-            onClick={() => {
-              const target = contextMenu.doc;
-              onClose();
-              onDeleteDoc(target.id, target.title);
-            }}
-          >
-            <Trash2 size={12} />
-            <span>删除（移入回收站）</span>
-          </button>
+          {contextMenu.doc.canManage === true && (
+            <>
+              <div className="tree-menu-divider" />
+              <button
+                type="button"
+                className="danger"
+                onClick={() => {
+                  const target = contextMenu.doc;
+                  onClose();
+                  onDeleteDoc(target.id, target.title);
+                }}
+              >
+                <Trash2 size={12} />
+                <span>删除（移入回收站）</span>
+              </button>
+            </>
+          )}
         </>
       )}
 

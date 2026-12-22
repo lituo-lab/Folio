@@ -38,6 +38,7 @@ interface SidebarTreeProps {
   onClearRecents: () => void;
   onOpenSpaceHome: (spaceId: string) => void;
   onOpenQuickDoc: (docId: string) => void;
+  onExportDocMd: (docId: string, title: string, docNumber: number) => Promise<void>;
   onExportDocMarkdown: (docId: string, title: string, docNumber: number) => Promise<void>;
   onDuplicateDoc: (docId: string) => Promise<void>;
   onImportMarkdown: (file: File, parentId: string | null) => Promise<void>;
@@ -231,6 +232,7 @@ function TreeNodeRow(props: TreeNodeRowProps) {
             title={`${item.title} (#${item.docNumber})`}
             onDoubleClick={(event) => {
               event.stopPropagation();
+              if (item.canEdit === false) return;
               setDraftTitle(item.title);
               onStartRename(item.id);
             }}
@@ -240,7 +242,7 @@ function TreeNodeRow(props: TreeNodeRowProps) {
         )}
 
         <div className="tree-actions" onClick={(event) => event.stopPropagation()}>
-          {item.canEdit !== false && (
+          {item.canManage === true && (
             <button
               type="button"
               title="新建子文档"
@@ -317,6 +319,7 @@ export function SidebarTree(props: SidebarTreeProps) {
     onClearRecents,
     onOpenSpaceHome,
     onOpenQuickDoc,
+    onExportDocMd,
     onExportDocMarkdown,
     onDuplicateDoc,
     onImportMarkdown,
@@ -750,6 +753,7 @@ export function SidebarTree(props: SidebarTreeProps) {
           onStartMoveDoc={setMovingDoc}
           onMoveToRoot={onMoveToRoot}
           onOpenShareForDoc={onOpenShareForDoc}
+          onExportDocMd={onExportDocMd}
           onExportDocMarkdown={onExportDocMarkdown}
           onDeleteDoc={onDelete}
           onOpenFavoriteDoc={onOpenQuickDoc}

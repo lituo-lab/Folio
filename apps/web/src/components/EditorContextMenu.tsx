@@ -876,6 +876,43 @@ export function EditorContextMenu(props: EditorContextMenuProps) {
           <button
             type="button"
             onClick={() => {
+              const { to, text } = menu;
+              setMenu(null);
+              onQuickFootnoteAt(to, text);
+            }}
+          >
+            <StickyNote size={12} />
+            <span>添加脚注</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const { from, to } = menu;
+              setMenu(null);
+              const existingHref = String(editor.getAttributes("link").href || "");
+              if (existingHref) {
+                window.dispatchEvent(
+                  new CustomEvent(FOLIO_OPEN_LINK_EDITOR_EVENT, {
+                    detail: { href: existingHref, from, to }
+                  })
+                );
+              } else {
+                editor.chain().focus().setTextSelection({ from, to }).setLink({ href: "https://" }).run();
+                window.dispatchEvent(
+                  new CustomEvent(FOLIO_OPEN_LINK_EDITOR_EVENT, {
+                    detail: { href: "https://", from, to }
+                  })
+                );
+              }
+            }}
+          >
+            <Link2 size={12} />
+            <span>添加 / 编辑超链接</span>
+          </button>
+          <div className="tree-menu-divider" />
+          <button
+            type="button"
+            onClick={() => {
               const { from, to } = menu;
               setMenu(null);
               editor.chain().focus().setTextSelection({ from, to }).toggleBold().run();
@@ -933,42 +970,6 @@ export function EditorContextMenu(props: EditorContextMenuProps) {
           >
             <Eraser size={12} />
             <span>清除文字格式</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const { to, text } = menu;
-              setMenu(null);
-              onQuickFootnoteAt(to, text);
-            }}
-          >
-            <StickyNote size={12} />
-            <span>在此处添加脚注</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const { from, to } = menu;
-              setMenu(null);
-              const existingHref = String(editor.getAttributes("link").href || "");
-              if (existingHref) {
-                window.dispatchEvent(
-                  new CustomEvent(FOLIO_OPEN_LINK_EDITOR_EVENT, {
-                    detail: { href: existingHref, from, to }
-                  })
-                );
-              } else {
-                editor.chain().focus().setTextSelection({ from, to }).setLink({ href: "https://" }).run();
-                window.dispatchEvent(
-                  new CustomEvent(FOLIO_OPEN_LINK_EDITOR_EVENT, {
-                    detail: { href: "https://", from, to }
-                  })
-                );
-              }
-            }}
-          >
-            <Link2 size={12} />
-            <span>添加 / 编辑超链接</span>
           </button>
         </>
       )}

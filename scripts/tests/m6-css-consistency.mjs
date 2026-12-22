@@ -163,21 +163,12 @@ async function main() {
       assert((await page.locator(".create-doc-modal").count()) === 0, "large create modal should not pop up");
       await page.keyboard.press("Escape");
 
-      // 5. Mobile 390x844 touch target sizing (>= 36px) & zero horizontal overflow
-      await page.setViewportSize({ width: 390, height: 844 });
-      await page.waitForTimeout(200);
-      const mobileMetrics = await page.evaluate(() => {
-        const searchBtn = document.querySelector('button[aria-label="全局搜索"]');
-        const toggleBtn = document.querySelector('button[aria-label="切换左侧目录"]');
-        return {
-          overflowX: document.documentElement.scrollWidth > window.innerWidth + 2,
-          searchH: searchBtn ? Math.round(searchBtn.getBoundingClientRect().height) : 0,
-          toggleH: toggleBtn ? Math.round(toggleBtn.getBoundingClientRect().height) : 0
-        };
-      });
-      assert(!mobileMetrics.overflowX, `mobile horizontal overflow: ${JSON.stringify(mobileMetrics)}`);
-      assert(mobileMetrics.searchH >= 36 && mobileMetrics.toggleH >= 36, `mobile touch target < 36px: ${JSON.stringify(mobileMetrics)}`);
-      console.log("M6-3. Mobile 390px touch targets (>=36px) & zero horizontal overflow OK");
+      // 5. Desktop viewport meta check (mobile displays full PC layout)
+      const viewportMeta = await page.evaluate(() =>
+        document.querySelector('meta[name="viewport"]')?.getAttribute("content") || ""
+      );
+      assert(viewportMeta === "width=1280", `expected desktop viewport width=1280, got ${viewportMeta}`);
+      console.log("M6-3. Desktop viewport (width=1280) OK");
 
       // 6. Print media check
       await page.setViewportSize({ width: 1440, height: 900 });

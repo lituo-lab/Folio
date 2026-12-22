@@ -90,6 +90,7 @@ export interface TreeItemSummary {
   visibility?: DocumentVisibility;
   shareEnabled?: boolean;
   canEdit?: boolean;
+  canManage?: boolean;
   updatedAt: string;
   children: TreeItemSummary[];
 }

@@ -148,6 +148,44 @@ async function main() {
     assert((await api(baseUrl, `/api/docs/${docId}`, { method: "PUT", body: JSON.stringify({ title: "Admin 机密方案 v2", force: true }) }, bobToken)).status === 200, "editor can edit");
     assert((await api(baseUrl, `/api/docs/${docId}/permissions`, { method: "PATCH", body: JSON.stringify({ visibility: "public" }) }, bobToken)).status === 403, "editor cannot change permissions");
     assert((await api(baseUrl, `/api/docs/${docId}`, { method: "DELETE" }, bobToken)).status === 403, "editor cannot delete");
+    assert(
+      (await api(baseUrl, "/api/docs", { method: "POST", body: JSON.stringify({ title: "越权子文档", parentId: docId }) }, bobToken)).status === 403,
+      "editor cannot create child doc under non-managed parent"
+    );
+
+    // Export pure Markdown (.md)
+    const exportMdRes = await fetch(`${baseUrl}/api/docs/${docId}/export-md`, {
+      headers: { Authorization: `Bearer ${bobToken}` }
+    });
+    assert(exportMdRes.status === 200, `export-md expected 200, got ${exportMdRes.status}`);
+    assert(
+      (exportMdRes.headers.get("content-type") || "").includes("text/markdown"),
+      `export-md expected text/markdown content-type`
+    );
+    const exportMdBody = await exportMdRes.text();
+    assert(exportMdBody.includes("Admin 机密方案 v2"), "export-md should contain document title");
+
+    // Duplicate username & displayName registration return 409 with 01 suffix reminder
+    const dupUserRes = await api(baseUrl, "/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ username: "bob", displayName: "Bob Dup", password: "password123", inviteCode: "FOLIO-TEAM" })
+    });
+    assert(dupUserRes.status === 409 && String(dupUserRes.json?.error || "").includes("bob01"), `dup username expected 409 w/ bob01, got ${dupUserRes.status} ${JSON.stringify(dupUserRes.json)}`);
+    const dupNameRes = await api(baseUrl, "/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ username: "bob_other", displayName: "Bob", password: "password123", inviteCode: "FOLIO-TEAM" })
+    });
+    assert(dupNameRes.status === 409 && String(dupNameRes.json?.error || "").includes("Bob01"), `dup displayName expected 409 w/ Bob01, got ${dupNameRes.status} ${JSON.stringify(dupNameRes.json)}`);
+    const dupRenameRes = await api(baseUrl, "/api/users/charlie", {
+      method: "PATCH",
+      body: JSON.stringify({ displayName: "bob" })
+    }, charlieToken);
+    assert(dupRenameRes.status === 409 && String(dupRenameRes.json?.error || "").includes("bob01"), `dup rename expected 409 w/ bob01, got ${dupRenameRes.status} ${JSON.stringify(dupRenameRes.json)}`);
+    const selfRenameSameRes = await api(baseUrl, "/api/users/charlie", {
+      method: "PATCH",
+      body: JSON.stringify({ displayName: "Charlie" })
+    }, charlieToken);
+    assert(selfRenameSameRes.status === 200, `self keeping own displayName expected 200, got ${selfRenameSameRes.status}`);
 
     // Visibility: workspace-read (logged-in member can GET, cannot PUT; unauthenticated cannot GET)
     const wsReadDoc = (

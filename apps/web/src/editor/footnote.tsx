@@ -1,6 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { mergeAttributes, Node } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
+
+export const FOLIO_EDIT_FOOTNOTE_EVENT = "folio:edit-footnote";
 
 export interface FootnoteSummary {
   id: string;
@@ -14,12 +16,16 @@ export interface FootnoteOptions {
 }
 
 function FootnoteView(props: NodeViewProps) {
-  const { node, editor, updateAttributes, extension, selected } = props;
+  const { node, editor, updateAttributes, extension, selected, getPos } = props;
   const footnoteId = String(node.attrs.id ?? "");
   const content = String(node.attrs.content ?? "");
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(content);
   const [hovered, setHovered] = useState(false);
+  const [alignRight, setAlignRight] = useState(false);
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const popoverRef = useRef<HTMLSpanElement | null>(null);
 
   const displayNumber = useMemo(() => {
     let count = 0;
@@ -35,9 +41,72 @@ function FootnoteView(props: NodeViewProps) {
     return found;
   }, [editor.state.doc, footnoteId]);
 
+  const openEditorPopover = (initialDraft: string) => {
+    const rect = btnRef.current?.getBoundingClientRect();
+    setAlignRight(Boolean(rect && rect.left + 340 > window.innerWidth - 16));
+    setDraft(initialDraft);
+    setEditing(true);
+    setHovered(false);
+  };
+
+  useEffect(() => {
+    if (!editing) return;
+    const raf = window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const end = el.value.length;
+      el.setSelectionRange(end, end);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [editing]);
+
+  useEffect(() => {
+    if (!editing) return;
+    const onOutsideClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (popoverRef.current?.contains(target) || btnRef.current?.contains(target)) return;
+      setEditing(false);
+    };
+    document.addEventListener("mousedown", onOutsideClick);
+    return () => document.removeEventListener("mousedown", onOutsideClick);
+  }, [editing]);
+
+  useEffect(() => {
+    const handleEditEvent = (rawEvent: Event) => {
+      const detail = (rawEvent as CustomEvent<{ id?: string; initialContent?: string }>).detail;
+      if (!detail || detail.id !== footnoteId || !editor.isEditable) return;
+      openEditorPopover(
+        typeof detail.initialContent === "string" ? detail.initialContent : content
+      );
+    };
+    window.addEventListener(FOLIO_EDIT_FOOTNOTE_EVENT, handleEditEvent);
+    return () => window.removeEventListener(FOLIO_EDIT_FOOTNOTE_EVENT, handleEditEvent);
+  }, [footnoteId, editor, content]);
+
+  const focusAfterNode = () => {
+    if (typeof getPos !== "function" || editor.isDestroyed) return;
+    try {
+      const pos = getPos();
+      if (typeof pos === "number") {
+        const afterPos = Math.min(pos + node.nodeSize, editor.state.doc.content.size);
+        editor.chain().focus().setTextSelection(afterPos).run();
+      }
+    } catch {
+      // ignore stale node pos
+    }
+  };
+
   const commitEdit = () => {
     updateAttributes({ content: draft.trim() });
     setEditing(false);
+    focusAfterNode();
+  };
+
+  const cancelEdit = () => {
+    setEditing(false);
+    focusAfterNode();
   };
 
   const onFocusFootnote = (extension.options as FootnoteOptions).onFocusFootnote;
@@ -51,6 +120,7 @@ function FootnoteView(props: NodeViewProps) {
       onMouseLeave={() => setHovered(false)}
     >
       <button
+        ref={btnRef}
         type="button"
         className="footnote-sup-btn"
         onMouseDown={(event) => event.preventDefault()}
@@ -60,9 +130,12 @@ function FootnoteView(props: NodeViewProps) {
             onFocusFootnote?.(footnoteId);
             return;
           }
-          setDraft(content);
-          setEditing((prev) => !prev);
-          onFocusFootnote?.(footnoteId);
+          if (editing) {
+            cancelEdit();
+          } else {
+            openEditorPopover(content);
+            onFocusFootnote?.(footnoteId);
+          }
         }}
         title={content || "点击编辑脚注"}
       >
@@ -80,38 +153,33 @@ function FootnoteView(props: NodeViewProps) {
 
       {editing && (
         <span
-          className="footnote-popover"
+          ref={popoverRef}
+          className={`footnote-popover ${alignRight ? "align-right" : ""}`}
           onClick={(event) => event.stopPropagation()}
         >
           <span className="footnote-popover-title">编辑脚注 [{displayNumber}]</span>
           <textarea
+            ref={textareaRef}
             className="footnote-popover-textarea"
             rows={3}
             value={draft}
-            autoFocus
-            placeholder="输入详细推导、实验备注、链接或反汇编证据..."
+            placeholder="输入详细推导、实验备注、链接或参考出处..."
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
-                setEditing(false);
+                event.preventDefault();
+                cancelEdit();
               } else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                event.preventDefault();
                 commitEdit();
               }
             }}
           />
           <span className="footnote-popover-actions">
-            <button
-              type="button"
-              className="popover-btn ghost"
-              onClick={() => setEditing(false)}
-            >
+            <button type="button" className="popover-btn ghost" onClick={cancelEdit}>
               取消
             </button>
-            <button
-              type="button"
-              className="popover-btn primary"
-              onClick={commitEdit}
-            >
+            <button type="button" className="popover-btn primary" onClick={commitEdit}>
               保存 (⌘↵)
             </button>
           </span>

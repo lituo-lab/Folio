@@ -99,8 +99,10 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ServerHttpContext)
         token: session.token
       });
     } catch (error) {
-      return reply.code(400).send({
-        error: error instanceof Error ? error.message : "注册失败"
+      const msg = error instanceof Error ? error.message : "注册失败";
+      const status = msg.includes("已被注册") || msg.includes("已被使用") ? 409 : 400;
+      return reply.code(status).send({
+        error: msg
       });
     }
   });
@@ -207,8 +209,10 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ServerHttpContext)
       void gitHistory.commitSnapshot(`feat(user): add ${user.username}`, actor.displayName);
       return reply.code(201).send({ ...user, mustChangePassword: mustChange });
     } catch (error) {
-      return reply.code(400).send({
-        error: error instanceof Error ? error.message : "Failed to create user"
+      const msg = error instanceof Error ? error.message : "Failed to create user";
+      const status = msg.includes("已被注册") || msg.includes("已被使用") ? 409 : 400;
+      return reply.code(status).send({
+        error: msg
       });
     }
   });
@@ -279,8 +283,10 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ServerHttpContext)
       }
       return updated;
     } catch (error) {
-      return reply.code(400).send({
-        error: error instanceof Error ? error.message : "更新成员失败"
+      const msg = error instanceof Error ? error.message : "更新成员失败";
+      const status = msg.includes("已被使用") ? 409 : 400;
+      return reply.code(status).send({
+        error: msg
       });
     }
   });

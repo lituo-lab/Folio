@@ -1095,17 +1095,6 @@
   background: #fafbfc;
 }
 
-@media (max-width: 720px) {
-  .visibility-options,
-  .pwd-form,
-  .member-create-grid {
-    grid-template-columns: 1fr;
-  }
-  .member-create-grid .popover-btn {
-    grid-column: span 1;
-  }
-}
-
 /* Production Team Hardening & Polish */
 .offline-banner {
   padding: 6px 16px;
@@ -1351,48 +1340,3 @@
   color: rgba(17, 25, 37, 0.95);
 }
 
-@media (max-width: 900px) {
-  .folio-shell {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .folio-icon-btn.topbar-sidebar-toggle-mobile {
-    display: inline-grid;
-  }
-  .sidebar {
-    position: fixed;
-    top: 0;
-    left: 0;
-    bottom: 0;
-    width: 268px;
-    z-index: 50;
-    background: #fbfcfd;
-    box-shadow: 4px 0 24px rgba(17, 25, 37, 0.12);
-  }
-  .content-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .right-rail {
-    position: fixed;
-    top: 44px;
-    right: 0;
-    bottom: 0;
-    width: min(300px, 86vw);
-    z-index: 45;
-    box-shadow: -4px 0 24px rgba(17, 25, 37, 0.1);
-  }
-  .editor-pane {
-    padding: 24px 18px 28px;
-  }
-  .collab-peers,
-  .breadcrumb-space,
-  .save-status-text {
-    display: none;
-  }
-  .ProseMirror table {
-    display: block;
-    overflow-x: auto;
-  }
-  .public-share-main {
-    padding: 20px 16px 36px;
-  }
-}

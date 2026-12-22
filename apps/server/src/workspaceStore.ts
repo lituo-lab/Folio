@@ -40,12 +40,18 @@ const VALID_DOC_ID = /^[a-zA-Z0-9_-]{3,64}$/;
 const RESERVED_USERNAMES = new Set([
   "w",
   "share",
+  "shares",
   "api",
   "collab",
   "assets",
   "trash",
   "login",
-  "register"
+  "register",
+  "settings",
+  "search",
+  "docs",
+  "home",
+  "account"
 ]);
 
 export class RevisionConflictError extends Error {
@@ -420,9 +426,30 @@ export class WorkspaceStore {
         return null;
       }
       if (patch.displayName !== undefined) {
-        const cleaned = patch.displayName.trim();
+        const cleaned = patch.displayName.trim().slice(0, 48);
         if (cleaned) {
-          target.displayName = cleaned.slice(0, 48);
+          if (
+            target.spaceType !== "public" &&
+            users.some(
+              (item) =>
+                item.id !== target.id &&
+                item.spaceType !== "public" &&
+                item.displayName.trim().toLowerCase() === cleaned.toLowerCase()
+            )
+          ) {
+            const suggestion = this.findFirstFreeSuffix(cleaned, (candidate) =>
+              users.some(
+                (item) =>
+                  item.id !== target.id &&
+                  item.spaceType !== "public" &&
+                  item.displayName.trim().toLowerCase() === candidate.toLowerCase()
+              )
+            );
+            throw new Error(
+              `显示姓名「${cleaned}」已被使用，不能使用同名，请加上后缀（例如 ${suggestion}）`
+            );
+          }
+          target.displayName = cleaned;
         }
       }
       if (patch.role !== undefined && target.spaceType !== "public") {
@@ -508,12 +535,37 @@ export class WorkspaceStore {
       }
       const users = await this.listUsers();
       if (users.some((item) => item.id === username || item.username === username)) {
-        throw new Error(`用户已存在：${username}`);
+        const suggestion = this.findFirstFreeSuffix(username, (candidate) =>
+          users.some((item) => item.id === candidate || item.username === candidate)
+        );
+        throw new Error(
+          `账号 ID「${username}」已被注册，不能使用同名账号，请加上后缀（例如 ${suggestion}）`
+        );
+      }
+      const displayName = (input.displayName?.trim() || username).slice(0, 48);
+      if (
+        input.spaceType !== "public" &&
+        users.some(
+          (item) =>
+            item.spaceType !== "public" &&
+            item.displayName.trim().toLowerCase() === displayName.toLowerCase()
+        )
+      ) {
+        const suggestion = this.findFirstFreeSuffix(displayName, (candidate) =>
+          users.some(
+            (item) =>
+              item.spaceType !== "public" &&
+              item.displayName.trim().toLowerCase() === candidate.toLowerCase()
+          )
+        );
+        throw new Error(
+          `显示姓名「${displayName}」已被使用，不能使用同名，请加上后缀（例如 ${suggestion}）`
+        );
       }
       const profile: UserProfile = {
         id: username,
         username,
-        displayName: input.displayName?.trim() || username,
+        displayName,
         role: input.role === "admin" ? "admin" : "member",
         spaceType: input.spaceType === "public" ? "public" : "personal",
         color: USER_COLOR_PALETTE[users.length % USER_COLOR_PALETTE.length],
@@ -533,6 +585,16 @@ export class WorkspaceStore {
       ownerId: created.id
     });
     return created;
+  }
+
+  private findFirstFreeSuffix(base: string, exists: (candidate: string) => boolean): string {
+    let seq = 1;
+    let suggestion = `${base}${String(seq).padStart(2, "0")}`;
+    while (exists(suggestion)) {
+      seq += 1;
+      suggestion = `${base}${String(seq).padStart(2, "0")}`;
+    }
+    return suggestion;
   }
 
   async resolveDefaultOwnerId(requestedOwnerId?: string): Promise<string> {
@@ -653,6 +715,7 @@ export class WorkspaceStore {
           const meta = await this.readMeta(node.id);
           const hydratedChildren = await hydrate(node.children);
           let canEdit = true;
+          let canManage = true;
           if (viewerUser !== undefined) {
             const role = AuthDatabase.resolveEffectiveRole(viewerUser, meta);
             if (role === "none") {
@@ -661,6 +724,7 @@ export class WorkspaceStore {
               continue;
             }
             canEdit = AuthDatabase.hasRole(role, "editor");
+            canManage = AuthDatabase.hasRole(role, "admin");
           }
           summaries.push({
             id: meta.id,
@@ -671,6 +735,7 @@ export class WorkspaceStore {
             visibility: meta.visibility,
             shareEnabled: Boolean(meta.share?.enabled),
             canEdit,
+            canManage,
             updatedAt: meta.updatedAt,
             children: hydratedChildren
           });
@@ -715,6 +780,7 @@ export class WorkspaceStore {
           visibility: meta.visibility,
           shareEnabled: Boolean(meta.share?.enabled),
           canEdit: AuthDatabase.hasRole(role, "editor"),
+          canManage: AuthDatabase.hasRole(role, "admin"),
           updatedAt: meta.updatedAt,
           children: []
         });

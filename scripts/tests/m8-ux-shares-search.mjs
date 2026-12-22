@@ -193,21 +193,21 @@ async function main() {
     await chrome.cdp.eval(`document.querySelector('.shares-modal-v2 button[aria-label="关闭"]')?.click()`);
     console.log("M8-6. SharesModal v2 list & revoke OK");
 
-    // 7. Streamlined SpaceHomeView & mobile overflow check
+    // 7. Streamlined SpaceHomeView, /username URL & desktop viewport meta check
     await chrome.cdp.eval(`document.querySelector(".topbar-user-btn")?.click()`);
     await waitForSelector(chrome.cdp, ".topbar-user-menu");
     await chrome.cdp.eval(`Array.from(document.querySelectorAll(".topbar-user-menu button")).find(b => b.textContent.includes("我的空间主页"))?.click()`);
     await waitForSelector(chrome.cdp, ".space-home-hero");
     const homeStats = await chrome.cdp.eval(`({
       rows: document.querySelectorAll(".space-home-tree-row").length,
-      expandBtn: Array.from(document.querySelectorAll(".space-home-inline-btn")).some(b => b.textContent.includes("展开全部"))
+      expandBtn: Array.from(document.querySelectorAll(".space-home-inline-btn")).some(b => b.textContent.includes("展开全部")),
+      pathname: window.location.pathname,
+      viewport: document.querySelector('meta[name="viewport"]')?.getAttribute("content") || ""
     })`);
     assert(homeStats.rows === 10 && homeStats.expandBtn, `unexpected SpaceHome preview: ${JSON.stringify(homeStats)}`);
-    await chrome.cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-    await sleep(200);
-    const overflow = await chrome.cdp.eval(`document.documentElement.scrollWidth > window.innerWidth + 1`);
-    assert(!overflow, "mobile horizontal overflow detected");
-    console.log("M8-7. SpaceHome cap & mobile 390x844 layout OK");
+    assert(/^\/[a-zA-Z0-9_-]+$/.test(homeStats.pathname), `expected /username path, got ${homeStats.pathname}`);
+    assert(homeStats.viewport === "width=1280", `expected desktop viewport width=1280, got ${homeStats.viewport}`);
+    console.log("M8-7. SpaceHome cap, /username URL & desktop viewport OK");
 
     console.log("\nALL M8 UX, SHARES V2, SEARCH & PERF GATES PASSED.");
   } finally {

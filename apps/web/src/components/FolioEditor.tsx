@@ -41,7 +41,7 @@ import {
   type DocTitleEntry
 } from "../editor/docLink";
 import { DEFAULT_DRAWIO_XML, DrawioBlock } from "../editor/drawioBlock";
-import { Footnote, type FootnoteSummary } from "../editor/footnote";
+import { FOLIO_EDIT_FOOTNOTE_EVENT, Footnote, type FootnoteSummary } from "../editor/footnote";
 import { InlineImage } from "../editor/inlineImage";
 import { convertMarkdownToEditorHtml, looksLikeMarkdown } from "../editor/markdownPaste";
 import { MathBlock, MathInline } from "../editor/math";
@@ -248,6 +248,15 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
       })
       .run();
     setActiveFootnoteId(id);
+    window.setTimeout(() => {
+      window.requestAnimationFrame(() => {
+        window.dispatchEvent(
+          new CustomEvent(FOLIO_EDIT_FOOTNOTE_EVENT, {
+            detail: { id, initialContent: initialText }
+          })
+        );
+      });
+    }, 0);
   }, []);
 
   const insertDrawio = useCallback((targetEditor: Editor) => {
@@ -569,6 +578,8 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
         TextAlign.configure({ types: ["heading", "paragraph"] }),
         Link.configure({
           openOnClick: true,
+          autolink: false,
+          linkOnPaste: true,
           HTMLAttributes: {
             target: "_blank",
             rel: "noopener noreferrer"
@@ -1070,17 +1081,27 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
     }
     const id = `fn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     const snippet = rawQuote.slice(0, 48);
+    const initialContent = `${snippet}：`;
     editor
       .chain()
       .focus()
       .setTextSelection(insertPos)
       .insertContent({
         type: "footnote",
-        attrs: { id, content: `${snippet}：` }
+        attrs: { id, content: initialContent }
       })
       .run();
     setActiveFootnoteId(id);
     setSelectionBubble((prev) => ({ ...prev, open: false }));
+    window.setTimeout(() => {
+      window.requestAnimationFrame(() => {
+        window.dispatchEvent(
+          new CustomEvent(FOLIO_EDIT_FOOTNOTE_EVENT, {
+            detail: { id, initialContent }
+          })
+        );
+      });
+    }, 0);
   };
 
   const handleCopySelection = () => {
@@ -1299,30 +1320,43 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
     };
   }, [editor, mode]);
 
-  const handleUpdateFootnote = (pos: number, nextContent: string) => {
-    if (!editor) {
+  const findFootnotePosById = (id: string): { pos: number; node: ReturnType<Editor["state"]["doc"]["nodeAt"]> } | null => {
+    if (!editor || editor.isDestroyed) return null;
+    let found: { pos: number; node: ReturnType<Editor["state"]["doc"]["nodeAt"]> } | null = null;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "footnote" && String(node.attrs.id ?? "") === id) {
+        found = { pos, node };
+        return false;
+      }
+      return true;
+    });
+    return found;
+  };
+
+  const handleUpdateFootnote = (id: string, nextContent: string) => {
+    if (!editor || editor.isDestroyed) {
       return;
     }
-    const targetNode = editor.state.doc.nodeAt(pos);
-    if (!targetNode || targetNode.type.name !== "footnote") {
+    const hit = findFootnotePosById(id);
+    if (!hit?.node) {
       return;
     }
-    const transaction = editor.state.tr.setNodeMarkup(pos, undefined, {
-      ...targetNode.attrs,
+    const transaction = editor.state.tr.setNodeMarkup(hit.pos, undefined, {
+      ...hit.node.attrs,
       content: nextContent
     });
     editor.view.dispatch(transaction);
   };
 
-  const handleDeleteFootnote = (pos: number) => {
-    if (!editor) {
+  const handleDeleteFootnote = (id: string) => {
+    if (!editor || editor.isDestroyed) {
       return;
     }
-    const targetNode = editor.state.doc.nodeAt(pos);
-    if (!targetNode || targetNode.type.name !== "footnote") {
+    const hit = findFootnotePosById(id);
+    if (!hit?.node) {
       return;
     }
-    const transaction = editor.state.tr.delete(pos, pos + targetNode.nodeSize);
+    const transaction = editor.state.tr.delete(hit.pos, hit.pos + hit.node.nodeSize);
     editor.view.dispatch(transaction);
   };
 

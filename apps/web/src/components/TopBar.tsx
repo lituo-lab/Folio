@@ -89,6 +89,7 @@ interface TopBarProps {
   onCloseMoreMenu: () => void;
   onToggleFavorite: (doc: FavoriteDocEntry) => void;
   onToggleWidePage: () => void;
+  onExportPureMarkdown: () => void;
   onExportMarkdown: () => void;
   onPrint: () => void;
   onOpenShortcuts: () => void;
@@ -138,6 +139,7 @@ export function TopBar(props: TopBarProps) {
     onCloseMoreMenu,
     onToggleFavorite,
     onToggleWidePage,
+    onExportPureMarkdown,
     onExportMarkdown,
     onPrint,
     onOpenShortcuts,
@@ -485,7 +487,7 @@ export function TopBar(props: TopBarProps) {
             )}
           </div>
         )}
-        {activeDoc && (
+        {activeDoc && canManageActiveDoc && (
           <button
             type="button"
             className={`folio-icon-btn ${activeDoc.meta.share?.enabled ? "active" : ""}`}
@@ -573,16 +575,28 @@ export function TopBar(props: TopBarProps) {
               )}
               <div className="tree-menu-divider" />
               {activeDoc && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onCloseMoreMenu();
-                    onExportMarkdown();
-                  }}
-                >
-                  <Download size={13} />
-                  <span>导出文档与附件 (.zip)</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCloseMoreMenu();
+                      onExportPureMarkdown();
+                    }}
+                  >
+                    <Download size={13} />
+                    <span>导出 Markdown (.md)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCloseMoreMenu();
+                      onExportMarkdown();
+                    }}
+                  >
+                    <Download size={13} />
+                    <span>导出文档与附件 (.zip)</span>
+                  </button>
+                </>
               )}
               <button
                 type="button"

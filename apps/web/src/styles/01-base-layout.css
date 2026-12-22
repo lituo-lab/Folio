@@ -112,7 +112,7 @@ body,
 }
 
 .sidebar-edge-toggle.is-open {
-  right: -12px;
+  left: 100%;
   border-left: none;
   border-radius: 0 6px 6px 0;
   opacity: 1;
@@ -130,10 +130,6 @@ body,
   color: rgba(31, 35, 41, 0.88);
   background: #f4f5f7;
   box-shadow: 1px 0 4px rgba(17, 25, 37, 0.06);
-}
-
-.sidebar-edge-toggle.is-open:hover {
-  right: -16px;
 }
 
 .tree-scroll {
@@ -364,17 +360,6 @@ body,
 
 .mobile-sidebar-backdrop {
   display: none;
-}
-
-@media (max-width: 900px) {
-  .mobile-sidebar-backdrop {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 46;
-    background: rgba(17, 25, 37, 0.28);
-    backdrop-filter: blur(1px);
-  }
 }
 
 .folio-prosemirror .ProseMirror {
@@ -973,6 +958,7 @@ body,
   left: 0;
   top: calc(100% + 8px);
   width: 340px;
+  max-width: calc(100vw - 32px);
   padding: 10px;
   border-radius: 9px;
   border: 1px solid var(--border-strong);
@@ -983,6 +969,11 @@ body,
   flex-direction: column;
   gap: 8px;
   text-align: left;
+}
+
+.footnote-popover.align-right {
+  left: auto;
+  right: 0;
 }
 
 .footnote-popover-title {

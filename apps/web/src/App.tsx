@@ -163,7 +163,7 @@ function FolioWorkspace() {
     return params.get("mode") === "edit" ? "edit" : "read";
   });
   const titleInputRef = useRef<HTMLInputElement | null>(null);
-  const [leftSidebarOpen, setLeftSidebarOpen] = useState(() => window.innerWidth > 900);
+  const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState<number>(256);
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const [tocPinned, setTocPinned] = useState<boolean>(() => {
@@ -467,6 +467,46 @@ function FolioWorkspace() {
     [clearPendingSaveTimerAndFlush, showToast]
   );
 
+  const downloadDocMarkdownFile = useCallback(
+    async (docId: string, fallbackTitle: string, docNumber: number) => {
+      try {
+        if (activeDocIdRef.current === docId) {
+          await clearPendingSaveTimerAndFlush();
+        }
+        const safeName = (fallbackTitle || `doc-${docNumber}`)
+          .replace(/[\\/:*?"<>|]+/g, "_")
+          .slice(0, 64);
+        const res = await fetch(`/api/docs/${encodeURIComponent(docId)}/export-md`, {
+          credentials: "include"
+        });
+        if (!res.ok) {
+          const errText = await res.text().catch(() => "");
+          throw new Error(errText || `导出失败 (${res.status})`);
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = `${safeName}.md`;
+        anchor.click();
+        URL.revokeObjectURL(url);
+        showToast(`已导出 ${safeName}.md`);
+      } catch (error) {
+        setErrorMessage(error instanceof Error ? error.message : "导出 Markdown 失败");
+      }
+    },
+    [clearPendingSaveTimerAndFlush, showToast]
+  );
+
+  const handleExportPureMarkdown = () => {
+    if (!activeDoc) return;
+    void downloadDocMarkdownFile(
+      activeDoc.meta.id,
+      titleDraft || activeDoc.meta.title,
+      activeDoc.meta.docNumber
+    );
+  };
+
   const handleExportMarkdown = () => {
     if (!activeDoc) return;
     void downloadDocZipBundle(
@@ -497,6 +537,17 @@ function FolioWorkspace() {
       .then((list) => setFavoriteDocs(list))
       .catch(() => {});
   }, [favoriteDocs]);
+
+  const handleExportAnyDocMd = useCallback(
+    async (docId: string, fallbackTitle: string, docNumber: number) => {
+      const title =
+        activeDoc && activeDoc.meta.id === docId
+          ? titleDraft || activeDoc.meta.title
+          : fallbackTitle;
+      await downloadDocMarkdownFile(docId, title, docNumber);
+    },
+    [activeDoc, titleDraft, downloadDocMarkdownFile]
+  );
 
   const handleExportAnyDocMarkdown = useCallback(
     async (docId: string, fallbackTitle: string, docNumber: number) => {
@@ -1591,6 +1642,7 @@ function FolioWorkspace() {
             }}
             onOpenSpaceHome={(spaceId) => void openSpaceHome(spaceId, { historyMode: "push" })}
             onOpenQuickDoc={(docId) => void handleOpenFromSearch(docId)}
+            onExportDocMd={handleExportAnyDocMd}
             onExportDocMarkdown={handleExportAnyDocMarkdown}
             onDuplicateDoc={handleDuplicateDoc}
             onImportMarkdown={handleImportMarkdownFile}
@@ -1700,6 +1752,7 @@ function FolioWorkspace() {
           onCloseMoreMenu={() => setMoreMenuOpen(false)}
           onToggleFavorite={handleToggleFavorite}
           onToggleWidePage={() => setWidePage((prev) => !prev)}
+          onExportPureMarkdown={handleExportPureMarkdown}
           onExportMarkdown={handleExportMarkdown}
           onPrint={() => window.print()}
           onOpenShortcuts={() => setShortcutsOpen(true)}
