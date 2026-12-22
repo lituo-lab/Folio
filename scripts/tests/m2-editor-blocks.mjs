@@ -284,7 +284,7 @@ async function main() {
       );
 
       // 7d. Formatbar has Clear Format, combined Sup/Sub dropdown, and flattened Bullet/Ordered/Task list buttons + 1. -> a. -> i. nested ol CSS
-      assert((await page.locator('.folio-top-formatbar button[data-tip="清除格式"]').count()) === 1, "clear format btn");
+      assert((await page.locator('.folio-top-formatbar button[data-tip="清除文字样式"]').count()) === 1, "clear text style btn");
       assert((await page.locator('.folio-top-formatbar button[data-tip="上标 / 下标"]').count()) === 1, "sup/sub dropdown btn");
       assert((await page.locator('.folio-top-formatbar button[data-tip="有序列表"]').count()) === 1, "ordered list btn");
       assert((await page.locator('.folio-top-formatbar button[data-tip="无序列表"]').count()) === 1, "bullet list btn");

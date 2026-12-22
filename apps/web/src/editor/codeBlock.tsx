@@ -6,32 +6,14 @@ import {
   ReactNodeViewRenderer,
   type NodeViewProps
 } from "@tiptap/react";
-import { common, createLowlight } from "lowlight";
 import { Check, ChevronDown, ChevronUp, Copy, WrapText } from "lucide-react";
 import { copyTextWithFallback } from "../utils/clipboard";
-
-const lowlight = createLowlight(common);
+import { CODE_LANGUAGE_OPTIONS, sharedLowlight } from "./sharedLowlight";
 
 export interface FolioCodeBlockOptions extends CodeBlockLowlightOptions {
   onNotice?: (message: string) => void;
   onError?: (message: string) => void;
 }
-
-const LANGUAGE_OPTIONS = [
-  { value: "", label: "纯文本" },
-  { value: "cpp", label: "C / C++" },
-  { value: "python", label: "Python" },
-  { value: "typescript", label: "TypeScript" },
-  { value: "javascript", label: "JavaScript" },
-  { value: "bash", label: "Bash / Shell" },
-  { value: "json", label: "JSON" },
-  { value: "yaml", label: "YAML" },
-  { value: "xml", label: "XML / HTML" },
-  { value: "sql", label: "SQL" },
-  { value: "rust", label: "Rust" },
-  { value: "go", label: "Go" },
-  { value: "matlab", label: "MATLAB" }
-];
 
 function CodeBlockView(props: NodeViewProps) {
   const { node, updateAttributes, editor, extension } = props;
@@ -57,7 +39,7 @@ function CodeBlockView(props: NodeViewProps) {
   const lineCount = Math.max(1, node.textContent.split("\n").length);
   const canCollapse = lineCount > 25;
   const langLabel =
-    LANGUAGE_OPTIONS.find((opt) => opt.value === language)?.label || language || "纯文本";
+    CODE_LANGUAGE_OPTIONS.find((opt) => opt.value === language)?.label || language || "纯文本";
 
   const handleCopy = () => {
     const text = node.textContent;
@@ -88,7 +70,7 @@ function CodeBlockView(props: NodeViewProps) {
             onChange={(event) => updateAttributes({ language: event.target.value })}
             aria-label="代码语言"
           >
-            {LANGUAGE_OPTIONS.map((opt) => (
+            {CODE_LANGUAGE_OPTIONS.map((opt) => (
               <option key={opt.value || "plain"} value={opt.value}>
                 {opt.label}
               </option>
@@ -186,6 +168,6 @@ export const FolioCodeBlock = CodeBlockLowlight.extend<FolioCodeBlockOptions>({
     });
   }
 }).configure({
-  lowlight,
+  lowlight: sharedLowlight,
   defaultLanguage: "cpp"
 });

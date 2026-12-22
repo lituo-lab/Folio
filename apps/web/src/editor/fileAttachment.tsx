@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { mergeAttributes, Node } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
-import { common, createLowlight } from "lowlight";
 import {
   Check,
   Copy,
@@ -17,37 +16,7 @@ import {
   X
 } from "lucide-react";
 import { copyTextWithFallback } from "../utils/clipboard";
-
-const fileLowlight = createLowlight(common);
-
-const EXT_TO_LANG: Record<string, string> = {
-  c: "c",
-  h: "c",
-  cc: "cpp",
-  cpp: "cpp",
-  cxx: "cpp",
-  hpp: "cpp",
-  hxx: "cpp",
-  py: "python",
-  ts: "typescript",
-  tsx: "typescript",
-  js: "javascript",
-  jsx: "javascript",
-  mjs: "javascript",
-  json: "json",
-  yaml: "yaml",
-  yml: "yaml",
-  sh: "bash",
-  bash: "bash",
-  sql: "sql",
-  rs: "rust",
-  go: "go",
-  xml: "xml",
-  html: "xml",
-  css: "css",
-  md: "markdown",
-  m: "matlab"
-};
+import { EXT_TO_HIGHLIGHT_LANG, sharedLowlight } from "./sharedLowlight";
 
 interface HastNodeLike {
   type: string;
@@ -186,10 +155,10 @@ function FileAttachmentView(props: NodeViewProps) {
   const fileExt = name.split(".").pop()?.toLowerCase() ?? "";
   const highlightedNodes = useMemo(() => {
     if (!textModalOpen || !textContent || textContent.length > 250_000) return null;
-    const lang = EXT_TO_LANG[fileExt];
-    if (!lang || !fileLowlight.registered(lang)) return null;
+    const lang = EXT_TO_HIGHLIGHT_LANG[fileExt];
+    if (!lang || !sharedLowlight.registered(lang)) return null;
     try {
-      const tree = fileLowlight.highlight(lang, textContent) as HastNodeLike;
+      const tree = sharedLowlight.highlight(lang, textContent) as HastNodeLike;
       return renderHastNode(tree, "hl");
     } catch {
       return null;

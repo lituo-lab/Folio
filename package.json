@@ -20,8 +20,9 @@
     "test:m5": "node scripts/tests/m5-nav-search-comments.mjs",
     "test:m6": "node scripts/tests/m6-css-consistency.mjs",
     "test:m7": "node scripts/tests/m7-deploy-stress.mjs",
+    "test:m8": "node scripts/tests/m8-ux-shares-search.mjs",
     "test:e2e": "node scripts/e2e-reliability.mjs",
-    "test:all": "pnpm typecheck && pnpm test:unit && pnpm test:m1 && pnpm test:m2 && pnpm test:m3 && pnpm test:m4 && pnpm test:m5 && pnpm test:m6 && pnpm test:m7 && pnpm test:e2e"
+    "test:all": "pnpm typecheck && pnpm test:unit && pnpm test:m1 && pnpm test:m2 && pnpm test:m3 && pnpm test:m4 && pnpm test:m5 && pnpm test:m6 && pnpm test:m7 && pnpm test:m8 && pnpm test:e2e"
   },
   "devDependencies": {
     "typescript": "^5.8.2"

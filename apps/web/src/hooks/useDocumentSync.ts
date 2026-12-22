@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DocumentRecord, ProseMirrorNode, UserProfile } from "@folio/shared";
 import { fetchTree, RevisionConflictApiError, saveDoc } from "../api";
+import { setCachedDoc } from "../utils/docCache";
 import { loadLocalDraft, removeLocalDraft, saveLocalDraft, type LocalDocDraft } from "../draftStore";
 import type { FolioEditorHandle } from "../components/FolioEditor";
 import type { SaveStatusKind } from "../components/TopBar";
@@ -162,6 +163,7 @@ export function useDocumentSync(params: UseDocumentSyncParams) {
           baseRevision: sendingCollabTitleOnly ? undefined : snapshotRevision,
           force: options?.force
         });
+        setCachedDoc(updated);
         if (activeDocIdRef.current === docId) {
           activeDocTitleRef.current = updated.meta.title;
           activeDocRevisionRef.current = updated.meta.revision ?? activeDocRevisionRef.current + 1;

@@ -361,6 +361,18 @@ async function main() {
     const expToken = expiredShare.json.meta.share.token;
     assert((await api(baseUrl, `/api/share/${expToken}`)).status === 410, "expired share returns 410");
 
+    // GET /api/shares: admin sees enabled share in mine & all; unauthorized bob does not
+    const adminSharesMine = await api(baseUrl, "/api/shares?scope=mine", {}, adminToken);
+    assert(
+      adminSharesMine.status === 200 && adminSharesMine.json.items.some((s) => s.docId === privSecretSibling.meta.id && s.isExpired),
+      "admin /api/shares includes expired share with isExpired=true"
+    );
+    const bobShares = await api(baseUrl, "/api/shares?scope=all", {}, bobToken);
+    assert(
+      bobShares.status === 200 && !bobShares.json.items.some((s) => s.docId === privSecretSibling.meta.id),
+      "non-admin bob cannot see admin's external share via /api/shares?scope=all"
+    );
+
     // Active share with comment disabled -> 403 on comment
     await api(
       baseUrl,

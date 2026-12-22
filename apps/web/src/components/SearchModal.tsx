@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { FileText, Search, X } from "lucide-react";
+import { Clock, FileText, Search, X } from "lucide-react";
 import type { SearchResultItem, UserProfile } from "@folio/shared";
 import { searchDocs } from "../api";
 
@@ -14,6 +14,7 @@ interface SearchModalProps {
   open: boolean;
   users: UserProfile[];
   activeSpaceId: string;
+  recentDocs?: FavoriteDocEntry[];
   onClose: () => void;
   onSelectDoc: (docId: string, searchQuery?: string) => void;
 }
@@ -63,7 +64,7 @@ function cleanSnippetText(raw: string): string {
 }
 
 export function SearchModal(props: SearchModalProps) {
-  const { open, users, activeSpaceId, onClose, onSelectDoc } = props;
+  const { open, users, activeSpaceId, recentDocs = [], onClose, onSelectDoc } = props;
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<"all" | "space">("all");
   const [results, setResults] = useState<SearchResultItem[]>([]);
@@ -78,14 +79,35 @@ export function SearchModal(props: SearchModalProps) {
     return map;
   }, [users]);
 
+  const trimmedQuery = query.trim();
+
+  const quickRecents = useMemo<SearchResultItem[]>(() => {
+    const base =
+      scope === "space" && activeSpaceId !== "__shared__"
+        ? recentDocs.filter((d) => d.spaceOwnerId === activeSpaceId)
+        : recentDocs;
+    return base.slice(0, 5).map((d) => ({
+      id: d.id,
+      docNumber: d.docNumber,
+      title: d.title,
+      spaceOwnerId: d.spaceOwnerId,
+      snippet: "",
+      updatedAt: ""
+    }));
+  }, [recentDocs, scope, activeSpaceId]);
+
   useEffect(() => {
-    if (!open) {
+    if (!open) return;
+    setSelectedIndex(0);
+    if (!trimmedQuery) {
+      setResults([]);
+      setLoading(false);
       return;
     }
     let cancelled = false;
     setLoading(true);
     const timer = window.setTimeout(() => {
-      searchDocs(query, scope === "space" ? activeSpaceId : undefined)
+      searchDocs(trimmedQuery, scope === "space" ? activeSpaceId : undefined)
         .then((items) => {
           if (!cancelled) {
             setResults(items);
@@ -107,17 +129,16 @@ export function SearchModal(props: SearchModalProps) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, query, scope, activeSpaceId]);
+  }, [open, trimmedQuery, scope, activeSpaceId]);
 
-  const displayItems = results;
+  const displayItems = trimmedQuery ? results : quickRecents;
 
   if (!open) {
     return null;
   }
 
   const chooseResult = (item: SearchResultItem) => {
-    const cleanedQuery = query.trim();
-    onSelectDoc(item.id, cleanedQuery || undefined);
+    onSelectDoc(item.id, trimmedQuery || undefined);
     onClose();
     setQuery("");
   };
@@ -148,7 +169,17 @@ export function SearchModal(props: SearchModalProps) {
               }
             }}
           />
-          <button type="button" className="search-close-btn" onClick={onClose}>
+          {query && (
+            <button
+              type="button"
+              className="search-close-btn"
+              onClick={() => setQuery("")}
+              aria-label="清空"
+            >
+              <X size={14} />
+            </button>
+          )}
+          <button type="button" className="search-close-btn" onClick={onClose} aria-label="关闭">
             <X size={15} />
           </button>
         </div>
@@ -170,13 +201,44 @@ export function SearchModal(props: SearchModalProps) {
           </button>
         </div>
 
-        <div className="search-results">
-          {loading && displayItems.length === 0 ? (
+        <div className="search-results folio-overlay-scroll">
+          {!trimmedQuery ? (
+            quickRecents.length > 0 ? (
+              <>
+                <div className="search-group-label">
+                  <Clock size={11} />
+                  <span>最近访问</span>
+                </div>
+                {quickRecents.map((item, index) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`search-result-item compact ${index === selectedIndex ? "selected" : ""}`}
+                    onMouseEnter={() => setSelectedIndex(index)}
+                    onClick={() => chooseResult(item)}
+                  >
+                    <div className="search-result-head">
+                      <FileText size={14} />
+                      <span className="doc-num-badge">#{item.docNumber}</span>
+                      <span className="search-result-title">{item.title}</span>
+                      <span className="search-owner-tag">
+                        {spaceNameMap.get(item.spaceOwnerId) || `@${item.spaceOwnerId}`}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </>
+            ) : (
+              <div className="search-empty">
+                输入编号（如 1001）、标题或关键词开始搜索
+              </div>
+            )
+          ) : loading && results.length === 0 ? (
             <div className="search-empty">检索中...</div>
-          ) : displayItems.length === 0 ? (
+          ) : results.length === 0 ? (
             <div className="search-empty">没有匹配到相关文档</div>
           ) : (
-            displayItems.map((item, index) => (
+            results.map((item, index) => (
               <button
                 key={item.id}
                 type="button"

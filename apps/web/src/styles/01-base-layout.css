@@ -287,10 +287,18 @@ body,
   position: relative;
   padding: 24px 56px 28px 64px;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
-  scrollbar-color: #d0d5dd transparent;
+  --folio-sb-alpha: 0;
+  scrollbar-color: rgba(17, 25, 37, var(--folio-sb-alpha)) transparent;
+  transition: --folio-sb-alpha 0.28s ease;
   display: flex;
   flex-direction: column;
+}
+
+.editor-pane:hover,
+.editor-pane:focus-within {
+  --folio-sb-alpha: 0.16;
 }
 
 .editor-pane > .paper-container {
@@ -306,7 +314,7 @@ body,
 }
 
 .editor-pane::-webkit-scrollbar {
-  width: 8px;
+  width: 6px;
 }
 
 .editor-pane::-webkit-scrollbar-track {
@@ -314,12 +322,12 @@ body,
 }
 
 .editor-pane::-webkit-scrollbar-thumb {
-  background: #d0d5dd;
-  border-radius: 4px;
+  background: rgba(17, 25, 37, var(--folio-sb-alpha));
+  border-radius: 999px;
 }
 
 .editor-pane::-webkit-scrollbar-thumb:hover {
-  background: #98a2b3;
+  background: rgba(17, 25, 37, 0.28);
 }
 
 .paper-container {
@@ -686,12 +694,20 @@ body,
   background: #fbfcfd;
   overflow-y: auto;
   padding: 18px 16px;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
-  scrollbar-color: #d0d5dd transparent;
+  --folio-sb-alpha: 0;
+  scrollbar-color: rgba(17, 25, 37, var(--folio-sb-alpha)) transparent;
+  transition: --folio-sb-alpha 0.28s ease;
+}
+
+.right-rail:hover,
+.right-rail:focus-within {
+  --folio-sb-alpha: 0.14;
 }
 
 .right-rail::-webkit-scrollbar {
-  width: 6px;
+  width: 5px;
 }
 
 .right-rail::-webkit-scrollbar-track {
@@ -699,12 +715,12 @@ body,
 }
 
 .right-rail::-webkit-scrollbar-thumb {
-  background: #d0d5dd;
-  border-radius: 3px;
+  background: rgba(17, 25, 37, var(--folio-sb-alpha));
+  border-radius: 999px;
 }
 
 .right-rail::-webkit-scrollbar-thumb:hover {
-  background: #98a2b3;
+  background: rgba(17, 25, 37, 0.26);
 }
 
 .rail-title {

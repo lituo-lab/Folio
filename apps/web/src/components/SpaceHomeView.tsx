@@ -20,13 +20,14 @@ import type {
   PermissionRequestItem,
   PermissionRequestRole,
   ProseMirrorNode,
-  SpaceHomeDocSummary,
   SpaceHomePayload,
   TreeItemSummary
 } from "@folio/shared";
 import { createReadonlyExtensions } from "../editor/createBaseExtensions";
 import { FolioRichPaste } from "../editor/richPaste";
 import { copyTextWithFallback } from "../utils/clipboard";
+import { formatShortDate } from "../utils/time";
+import { countNodeDescendants, flattenTreeWithParent } from "../utils/tree";
 
 interface SpaceHomeViewProps {
   home: SpaceHomePayload;
@@ -54,46 +55,6 @@ const VISIBILITY_LABEL: Record<DocumentVisibility, string> = {
   public: "公开可读"
 };
 
-function formatShortDate(iso: string): string {
-  const ts = Date.parse(iso);
-  if (Number.isNaN(ts)) return "";
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return "刚刚";
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
-  return new Date(ts).toLocaleDateString("zh-CN");
-}
-
-function flattenVisibleTree(nodes: TreeItemSummary[]): SpaceHomeDocSummary[] {
-  const out: SpaceHomeDocSummary[] = [];
-  const walk = (list: TreeItemSummary[], parentTitle?: string) => {
-    for (const item of list) {
-      out.push({
-        id: item.id,
-        docNumber: item.docNumber,
-        spaceOwnerId: item.spaceOwnerId,
-        title: item.title,
-        visibility: item.visibility ?? "private",
-        updatedAt: item.updatedAt,
-        parentTitle
-      });
-      if (item.children.length > 0) {
-        walk(item.children, item.title);
-      }
-    }
-  };
-  walk(nodes);
-  return out;
-}
-
-function countDescendants(node: TreeItemSummary): number {
-  let count = 0;
-  for (const child of node.children) {
-    count += 1 + countDescendants(child);
-  }
-  return count;
-}
-
 function HomeDirectoryPreview(props: {
   nodes: TreeItemSummary[];
   expanded: boolean;
@@ -104,7 +65,7 @@ function HomeDirectoryPreview(props: {
   return (
     <ul className="space-home-tree-list" style={{ paddingLeft: "0" }}>
       {shown.map((node) => {
-        const subCount = countDescendants(node);
+        const subCount = countNodeDescendants(node);
         return (
           <li key={node.id} className="space-home-tree-item">
             <button
@@ -157,7 +118,7 @@ export function SpaceHomeView(props: SpaceHomeViewProps) {
     setPinnedDraft(home.meta.pinnedDocIds ?? []);
   }, [home.owner.id, home.meta.subtitle, home.meta.pinnedDocIds]);
 
-  const allFlatDocs = useMemo(() => flattenVisibleTree(home.visibleTree), [home.visibleTree]);
+  const allFlatDocs = useMemo(() => flattenTreeWithParent(home.visibleTree), [home.visibleTree]);
 
   const extensions = useMemo(
     () => [

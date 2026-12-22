@@ -1,27 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Code2,
   History,
-  Home,
   Loader2,
-  Lock,
-  RefreshCw,
-  Send,
   X
 } from "lucide-react";
 import type { Editor } from "@tiptap/react";
 import {
   serializeDocToMarkdown,
   type CommentThread,
-  type DocAccessDeniedInfo,
   type DocumentRecord,
   type DocumentRevisionDetail,
-  type PermissionRequestItem,
-  type PermissionRequestRole,
   type ProseMirrorNode,
   type SpaceHomePayload,
   type TreeItemSummary,
@@ -40,7 +32,6 @@ import {
   fetchComments,
   fetchDoc,
   fetchHealth,
-  fetchMyApprovals,
   fetchMyDocLists,
   fetchSpaceHome,
   fetchUsers,
@@ -50,13 +41,12 @@ import {
   recordMyRecent,
   removeMyFavorite,
   replyComment,
-  resolvePermissionRequest,
   restoreDocRevision,
   saveDoc,
-  submitPermissionRequest,
   updateComment,
   updateSpaceHome
 } from "./api";
+import { AccessDeniedCard, type DeniedStateInfo } from "./components/AccessDeniedCard";
 import { AccountModal } from "./components/AccountModal";
 import { LoginScreen } from "./components/LoginScreen";
 import { PublicShareView } from "./components/PublicShareView";
@@ -67,9 +57,23 @@ import { SpaceHomeView } from "./components/SpaceHomeView";
 import { FolioEditor, type FolioEditorHandle, type OutlineItem } from "./components/FolioEditor";
 import { EditorToolbar } from "./components/EditorToolbar";
 import { TopBar } from "./components/TopBar";
+import { useApprovals } from "./hooks/useApprovals";
 import { isEffectivelyEmptyDoc, useDocumentSync } from "./hooks/useDocumentSync";
 import { useOutlineObserver } from "./hooks/useOutlineObserver";
 import { copyTextWithFallback } from "./utils/clipboard";
+import {
+  clearDocCache,
+  getCachedDoc,
+  invalidateCachedDoc,
+  setCachedDoc
+} from "./utils/docCache";
+import { formatRelativeUpdate } from "./utils/time";
+import {
+  countDescendantDocsById,
+  findBreadcrumbPath,
+  findFirstDocId,
+  flattenTreeDocs
+} from "./utils/tree";
 import { ConfirmDialog, type ConfirmDialogOptions } from "./components/ConfirmDialog";
 import { DocumentOutlineRail } from "./components/DocumentOutlineRail";
 import { ImageLightbox, type LightboxImageItem } from "./components/ImageLightbox";
@@ -82,64 +86,6 @@ import { TrashModal } from "./components/TrashModal";
 import type { CommentAnchorStatus } from "./editor/commentHighlights";
 import { focusRightOfBlockAtPoint } from "./editor/blockDeleteGuard";
 import { parseMarkdownFileToDocument } from "./editor/markdownImport";
-import type { DocTitleEntry } from "./editor/docLink";
-
-function findFirstDocId(items: TreeItemSummary[]): string | null {
-  if (items.length === 0) {
-    return null;
-  }
-  return items[0].id;
-}
-
-function flattenDocs(items: TreeItemSummary[]): DocTitleEntry[] {
-  const result: DocTitleEntry[] = [];
-  const walk = (nodes: TreeItemSummary[]) => {
-    for (const node of nodes) {
-      result.push({ id: node.id, title: node.title, docNumber: node.docNumber });
-      walk(node.children);
-    }
-  };
-  walk(items);
-  return result;
-}
-
-function countDescendantDocs(items: TreeItemSummary[], targetId: string): number {
-  const walkCount = (nodes: TreeItemSummary[]): number => {
-    let total = 0;
-    for (const node of nodes) {
-      total += 1 + walkCount(node.children);
-    }
-    return total;
-  };
-  const findTarget = (nodes: TreeItemSummary[]): number | null => {
-    for (const node of nodes) {
-      if (node.id === targetId) return walkCount(node.children);
-      const found = findTarget(node.children);
-      if (found !== null) return found;
-    }
-    return null;
-  };
-  return findTarget(items) ?? 0;
-}
-
-function findBreadcrumbPath(
-  items: TreeItemSummary[],
-  targetId: string
-): Array<{ id: string; title: string }> {
-  const path: Array<{ id: string; title: string }> = [];
-  const walk = (nodes: TreeItemSummary[]): boolean => {
-    for (const node of nodes) {
-      path.push({ id: node.id, title: node.title });
-      if (node.id === targetId) return true;
-      if (node.children.length > 0 && walk(node.children)) return true;
-      path.pop();
-    }
-    return false;
-  };
-  walk(items);
-  return path;
-}
-
 function collectDocImages(node: ProseMirrorNode | null | undefined, out: LightboxImageItem[] = []): LightboxImageItem[] {
   if (!node) return out;
   if (node.type === "inlineImage" && node.attrs?.src) {
@@ -157,16 +103,6 @@ function collectDocImages(node: ProseMirrorNode | null | undefined, out: Lightbo
     collectDocImages(child, out);
   }
   return out;
-}
-
-function formatRelativeUpdate(isoTime: string): string {
-  const ts = Date.parse(isoTime);
-  if (Number.isNaN(ts)) return "";
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return "刚刚更新";
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前更新`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前更新`;
-  return `${new Date(ts).toLocaleDateString("zh-CN")} 更新`;
 }
 
 export function App() {
@@ -215,15 +151,7 @@ function FolioWorkspace() {
   const [activeUserId, setActiveUserId] = useState("admin");
   const [activeView, setActiveView] = useState<"home" | "doc" | "denied">("home");
   const [spaceHome, setSpaceHome] = useState<SpaceHomePayload | null>(null);
-  const [deniedInfo, setDeniedInfo] = useState<{
-    ref: string;
-    message: string;
-    denied?: DocAccessDeniedInfo | null;
-  } | null>(null);
-  const [reqRole, setReqRole] = useState<PermissionRequestRole>("viewer");
-  const [reqReason, setReqReason] = useState("");
-  const [reqSubmitting, setReqSubmitting] = useState(false);
-  const [pendingApprovals, setPendingApprovals] = useState<PermissionRequestItem[]>([]);
+  const [deniedInfo, setDeniedInfo] = useState<DeniedStateInfo | null>(null);
   const [treeItems, setTreeItems] = useState<TreeItemSummary[]>([]);
   const [activeDoc, setActiveDoc] = useState<DocumentRecord | null>(null);
   const [docRevisionKey, setDocRevisionKey] = useState(0);
@@ -304,26 +232,6 @@ function FolioWorkspace() {
   const [favoriteDocs, setFavoriteDocs] = useState<FavoriteDocEntry[]>([]);
   const [recentDocs, setRecentDocs] = useState<FavoriteDocEntry[]>([]);
 
-  const refreshPendingApprovals = useCallback(() => {
-    void fetchMyApprovals()
-      .then(setPendingApprovals)
-      .catch(() => {});
-  }, []);
-
-  const handleResolveApproval = useCallback(
-    async (requestId: string, action: "approve" | "reject", role?: PermissionRequestRole) => {
-      const res = await resolvePermissionRequest(requestId, { action, role });
-      setPendingApprovals((prev) => prev.filter((item) => item.id !== requestId));
-      if (res.meta && activeDocIdRef.current === res.meta.id) {
-        setActiveDoc((prev) => (prev ? { ...prev, meta: res.meta! } : prev));
-      }
-      void fetchTree(activeUserIdRef.current).then(setTreeItems).catch(() => {});
-      void fetchUsers().then(setUsers).catch(() => {});
-      showToast(action === "approve" ? "已同意权限申请" : "已拒绝权限申请");
-    },
-    [showToast]
-  );
-
   const loadUserScopedLists = useCallback((userId: string) => {
     void fetchMyDocLists()
       .then((res) => {
@@ -365,7 +273,21 @@ function FolioWorkspace() {
   const editorHandleRef = useRef<FolioEditorHandle | null>(null);
   const editorPaneRef = useRef<HTMLElement | null>(null);
 
-  const allDocs = useMemo(() => flattenDocs(treeItems), [treeItems]);
+  const {
+    pendingApprovals,
+    setPendingApprovals,
+    refreshPendingApprovals,
+    handleResolveApproval
+  } = useApprovals({
+    activeDocIdRef,
+    activeUserIdRef,
+    setActiveDoc,
+    setTreeItems,
+    setUsers,
+    showToast
+  });
+
+  const allDocs = useMemo(() => flattenTreeDocs(treeItems), [treeItems]);
   const breadcrumbItems = useMemo(() => {
     if (!activeDoc) return [];
     return findBreadcrumbPath(treeItems, activeDoc.meta.id);
@@ -461,7 +383,7 @@ function FolioWorkspace() {
 
   const activeDocChildCount = useMemo(() => {
     if (!activeDoc) return 0;
-    return countDescendantDocs(treeItems, activeDoc.meta.id);
+    return countDescendantDocsById(treeItems, activeDoc.meta.id);
   }, [activeDoc, treeItems]);
 
   const canManageActiveDoc = useMemo(() => {
@@ -627,8 +549,8 @@ function FolioWorkspace() {
       docId: string,
       options?: { historyMode?: "push" | "replace"; preloadedRecord?: DocumentRecord }
     ) => {
-      const hasPreload = Boolean(options?.preloadedRecord);
-      if (!hasPreload) {
+      const cachedRecord = options?.preloadedRecord ?? getCachedDoc(docId);
+      if (!cachedRecord) {
         setDocLoading(true);
       }
       try {
@@ -636,43 +558,85 @@ function FolioWorkspace() {
         setConflictState(null);
         setRecoverableDraft(null);
         setDeniedInfo(null);
-        const record = options?.preloadedRecord ?? (await fetchDoc(docId));
-        activeDocIdRef.current = record.meta.id;
-        activeDocTitleRef.current = record.meta.title;
-        activeDocRevisionRef.current = record.meta.revision ?? 1;
-        latestTitleRef.current = record.meta.title;
-        latestContentRef.current = record.content;
-        hasUnsavedChangesRef.current = false;
-        collabActiveSyncedRef.current = false;
-        setActiveView("doc");
-        setActiveDoc(record);
-        setTitleDraft(record.meta.title);
-        setComments(record.comments ?? []);
-        setPendingComment(null);
-        setSaveState("saved");
-        setLastSavedAt(
-          new Date(record.meta.updatedAt).toLocaleTimeString("zh-CN", {
-            hour: "2-digit",
-            minute: "2-digit"
-          })
-        );
+        const applyRecord = async (record: DocumentRecord) => {
+          setCachedDoc(record);
+          activeDocIdRef.current = record.meta.id;
+          activeDocTitleRef.current = record.meta.title;
+          activeDocRevisionRef.current = record.meta.revision ?? 1;
+          latestTitleRef.current = record.meta.title;
+          latestContentRef.current = record.content;
+          hasUnsavedChangesRef.current = false;
+          collabActiveSyncedRef.current = false;
+          setActiveView("doc");
+          setActiveDoc(record);
+          setTitleDraft(record.meta.title);
+          setComments(record.comments ?? []);
+          setPendingComment(null);
+          setSaveState("saved");
+          setLastSavedAt(
+            new Date(record.meta.updatedAt).toLocaleTimeString("zh-CN", {
+              hour: "2-digit",
+              minute: "2-digit"
+            })
+          );
+          if (record.meta.docNumber) {
+            const keepHash =
+              pendingHashSlugRef.current && window.location.pathname === `/w/${record.meta.docNumber}`
+                ? `#${pendingHashSlugRef.current}`
+                : "";
+            const modeSearch = window.location.search;
+            const nextUrl = `/w/${record.meta.docNumber}${modeSearch}${keepHash}`;
+            if (options?.historyMode === "push" && window.location.pathname !== `/w/${record.meta.docNumber}`) {
+              window.history.pushState(null, "", nextUrl);
+            } else {
+              window.history.replaceState(null, "", nextUrl);
+            }
+          }
+          await checkDraftAfterLoad(record);
+        };
+
+        if (cachedRecord) {
+          await applyRecord(cachedRecord);
+          setDocLoading(false);
+          void recordMyRecent(cachedRecord.meta.id)
+            .then(setRecentDocs)
+            .catch((err) => console.warn("[Folio] recordMyRecent failed:", err));
+          // Revalidate cached doc in background when not explicitly preloaded this turn
+          if (!options?.preloadedRecord) {
+            void fetchDoc(docId)
+              .then((fresh) => {
+                setCachedDoc(fresh);
+                if (
+                  activeDocIdRef.current === fresh.meta.id &&
+                  !hasUnsavedChangesRef.current &&
+                  (fresh.meta.revision !== cachedRecord.meta.revision ||
+                    fresh.meta.updatedAt !== cachedRecord.meta.updatedAt)
+                ) {
+                  void applyRecord(fresh);
+                }
+              })
+              .catch((err) => {
+                if (err instanceof DocAccessDeniedError) {
+                  invalidateCachedDoc(docId);
+                  activeDocIdRef.current = null;
+                  setActiveDoc(null);
+                  setActiveView("denied");
+                  setDeniedInfo({
+                    ref: docId,
+                    message: err.message,
+                    denied: err.denied
+                  });
+                }
+              });
+          }
+          return;
+        }
+
+        const record = await fetchDoc(docId);
+        await applyRecord(record);
         void recordMyRecent(record.meta.id)
           .then(setRecentDocs)
-          .catch(() => {});
-        await checkDraftAfterLoad(record);
-        if (record.meta.docNumber) {
-          const keepHash =
-            pendingHashSlugRef.current && window.location.pathname === `/w/${record.meta.docNumber}`
-              ? `#${pendingHashSlugRef.current}`
-              : "";
-          const modeSearch = window.location.search;
-          const nextUrl = `/w/${record.meta.docNumber}${modeSearch}${keepHash}`;
-          if (options?.historyMode === "push" && window.location.pathname !== `/w/${record.meta.docNumber}`) {
-            window.history.pushState(null, "", nextUrl);
-          } else {
-            window.history.replaceState(null, "", nextUrl);
-          }
-        }
+          .catch((err) => console.warn("[Folio] recordMyRecent failed:", err));
       } catch (error) {
         const msg = error instanceof Error ? error.message : "加载文档失败";
         const deniedPayload = error instanceof DocAccessDeniedError ? error.denied : null;
@@ -683,11 +647,10 @@ function FolioWorkspace() {
           msg.includes("not found") ||
           msg.includes("不存在")
         ) {
+          invalidateCachedDoc(docId);
           activeDocIdRef.current = null;
           setActiveDoc(null);
           setActiveView("denied");
-          setReqRole("viewer");
-          setReqReason("");
           setDeniedInfo({ ref: docId, message: msg, denied: deniedPayload });
         } else {
           setErrorMessage(msg);
@@ -836,8 +799,6 @@ function FolioWorkspace() {
           activeDocIdRef.current = null;
           setActiveDoc(null);
           setActiveView("denied");
-          setReqRole("viewer");
-          setReqReason("");
           setDeniedInfo({
             ref: `#${ref}`,
             message: err instanceof Error ? err.message : "文档不存在或无访问权限",
@@ -1201,6 +1162,7 @@ function FolioWorkspace() {
       onConfirm: async () => {
         try {
           const deletedIds = await deleteDoc(docId);
+          for (const id of deletedIds) invalidateCachedDoc(id);
           const items = await fetchTree(activeUserIdRef.current);
           setTreeItems(items);
           showToast(`已移入回收站`);
@@ -1252,8 +1214,6 @@ function FolioWorkspace() {
       setActiveDoc(null);
       activeDocIdRef.current = null;
       setActiveView("denied");
-      setReqRole("viewer");
-      setReqReason("");
       setDeniedInfo({
         ref: docId,
         message: error instanceof Error ? error.message : "文档不存在或无访问权限",
@@ -1315,6 +1275,7 @@ function FolioWorkspace() {
       activeDocTitleRef.current = restored.meta.title;
       latestTitleRef.current = restored.meta.title;
       latestContentRef.current = restored.content;
+      setCachedDoc(restored);
       setActiveDoc(restored);
       setTitleDraft(restored.meta.title);
       setDocRevisionKey((prev) => prev + 1);
@@ -1551,6 +1512,7 @@ function FolioWorkspace() {
   const handleLogout = async () => {
     await clearPendingSaveTimerAndFlush();
     await logoutSession();
+    clearDocCache();
     writeCachedUser(null);
     setAccountOpen(false);
     setShareOpen(false);
@@ -1601,7 +1563,9 @@ function FolioWorkspace() {
             recentDocs={recentDocs}
             onToggleFavorite={handleToggleFavorite}
             onClearRecents={() => {
-              void clearMyRecents().then(setRecentDocs).catch(() => {});
+              void clearMyRecents()
+                .then(setRecentDocs)
+                .catch((err) => console.warn("[Folio] clearMyRecents failed:", err));
             }}
             onOpenSpaceHome={(spaceId) => void openSpaceHome(spaceId, { historyMode: "push" })}
             onOpenQuickDoc={(docId) => void handleOpenFromSearch(docId)}
@@ -1905,133 +1869,14 @@ function FolioWorkspace() {
                 </div>
               </div>
             ) : activeView === "denied" ? (
-              <div className="denied-stage">
-                <div className="denied-card">
-                  <Lock size={24} className="denied-icon" />
-                  <h2>
-                    {deniedInfo?.denied
-                      ? `无权访问 #${deniedInfo.denied.docNumber}`
-                      : `无法访问 ${deniedInfo?.ref || "该页面"}`}
-                  </h2>
-                  <p>
-                    {deniedInfo?.denied
-                      ? `该文档由 ${deniedInfo.denied.ownerDisplayName} 管理。你可以向文档所有者发送权限申请，审批通过后即可查看。`
-                      : deniedInfo?.message || "你当前没有权限查看该内容，请联系文档或空间所有者开启权限。"}
-                  </p>
-
-                  {deniedInfo?.denied && (
-                    <div className="denied-req-form">
-                      {deniedInfo.denied.myRequest ? (
-                        <div className="denied-req-status">
-                          <CheckCircle2 size={15} />
-                          <span>
-                            已向 {deniedInfo.denied.ownerDisplayName} 提交「
-                            {deniedInfo.denied.myRequest.requestedRole === "editor"
-                              ? "可编辑"
-                              : deniedInfo.denied.myRequest.requestedRole === "commenter"
-                                ? "可评论"
-                                : "仅阅读"}
-                            」权限申请，等待审批中
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="denied-req-controls">
-                          <select
-                            className="acl-role-select"
-                            value={reqRole}
-                            disabled={reqSubmitting}
-                            onChange={(e) => setReqRole(e.target.value as PermissionRequestRole)}
-                          >
-                            <option value="viewer">申请仅阅读</option>
-                            <option value="commenter">申请可评论</option>
-                            <option value="editor">申请可编辑</option>
-                          </select>
-                          <input
-                            className="share-field-input"
-                            value={reqReason}
-                            disabled={reqSubmitting}
-                            placeholder="说明申请理由（可选）"
-                            onChange={(e) => setReqReason(e.target.value)}
-                          />
-                        </div>
-                      )}
-
-                      <div className="denied-actions">
-                        {deniedInfo.denied.myRequest ? (
-                          <button
-                            type="button"
-                            className="popover-btn primary"
-                            onClick={() => void loadDocument(deniedInfo.denied!.docId)}
-                          >
-                            <RefreshCw size={13} />
-                            <span>重新检查权限</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="popover-btn primary"
-                            disabled={reqSubmitting}
-                            onClick={async () => {
-                              const denied = deniedInfo.denied;
-                              if (!denied) return;
-                              setReqSubmitting(true);
-                              try {
-                                const res = await submitPermissionRequest(denied.docId, {
-                                  requestedRole: reqRole,
-                                  reason: reqReason.trim() || undefined
-                                });
-                                if (res.alreadyGranted) {
-                                  showToast("你已拥有访问权限，正在打开文档...");
-                                  await loadDocument(denied.docId);
-                                } else {
-                                  setDeniedInfo((prev) =>
-                                    prev?.denied
-                                      ? {
-                                          ...prev,
-                                          denied: {
-                                            ...prev.denied,
-                                            myRequest: res.request ?? prev.denied.myRequest
-                                          }
-                                        }
-                                      : prev
-                                  );
-                                  showToast("权限申请已发送");
-                                }
-                              } catch (err) {
-                                setErrorMessage(err instanceof Error ? err.message : "提交权限申请失败");
-                              } finally {
-                                setReqSubmitting(false);
-                              }
-                            }}
-                          >
-                            <Send size={13} />
-                            <span>{reqSubmitting ? "发送中..." : "申请访问权限"}</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="popover-btn ghost"
-                          onClick={() => void openSpaceHome(loggedInUser.id, { historyMode: "push" })}
-                        >
-                          <Home size={13} />
-                          <span>回到我的主页</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {!deniedInfo?.denied && (
-                    <button
-                      type="button"
-                      className="popover-btn primary"
-                      onClick={() => void openSpaceHome(loggedInUser.id, { historyMode: "push" })}
-                    >
-                      <Home size={14} />
-                      <span>回到我的空间主页</span>
-                    </button>
-                  )}
-                </div>
-              </div>
+              <AccessDeniedCard
+                deniedInfo={deniedInfo}
+                onUpdateDenied={setDeniedInfo}
+                onRecheck={(docId) => void loadDocument(docId)}
+                onGoHome={() => void openSpaceHome(loggedInUser.id, { historyMode: "push" })}
+                onNotice={showToast}
+                onError={setErrorMessage}
+              />
             ) : activeView === "home" && spaceHome ? (
               <div className={`paper-container ${widePage ? "wide-mode" : ""}`}>
                 <SpaceHomeView
@@ -2307,6 +2152,7 @@ function FolioWorkspace() {
         open={searchOpen}
         users={users}
         activeSpaceId={activeUserId}
+        recentDocs={recentDocs}
         onClose={() => setSearchOpen(false)}
         onSelectDoc={(docId, searchQuery) => void handleOpenFromSearch(docId, searchQuery)}
       />
@@ -2333,9 +2179,12 @@ function FolioWorkspace() {
           onClose={() => setShareOpen(false)}
           onApprovalsChanged={refreshPendingApprovals}
           onUpdated={(nextMeta, updatedChildrenCount) => {
+            invalidateCachedDoc(nextMeta.id);
             setActiveDoc((prev) => (prev ? { ...prev, meta: nextMeta } : prev));
             void fetchTree(activeUserIdRef.current).then(setTreeItems);
-            void fetchUsers().then(setUsers).catch(() => {});
+            void fetchUsers()
+              .then(setUsers)
+              .catch((err) => console.warn("[Folio] refresh users failed:", err));
             showToast(
               updatedChildrenCount && updatedChildrenCount > 0
                 ? `权限已保存，同步应用到 ${updatedChildrenCount} 篇子文档`
@@ -2351,6 +2200,7 @@ function FolioWorkspace() {
         onClose={() => setSharesOpen(false)}
         onSelectDoc={(docId) => void handleOpenFromSearch(docId)}
         onShareRevoked={(docId) => {
+          invalidateCachedDoc(docId);
           setActiveDoc((prev) =>
             prev && prev.meta.id === docId
               ? {

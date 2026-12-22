@@ -1694,8 +1694,29 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
-  scrollbar-color: #d0d5dd transparent;
+  --folio-sb-alpha: 0;
+  scrollbar-color: rgba(17, 25, 37, var(--folio-sb-alpha)) transparent;
+  transition: --folio-sb-alpha 0.28s ease;
+}
+
+.shortcuts-body:hover,
+.shortcuts-body:focus-within {
+  --folio-sb-alpha: 0.14;
+}
+
+.shortcuts-body::-webkit-scrollbar {
+  width: 5px;
+}
+
+.shortcuts-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.shortcuts-body::-webkit-scrollbar-thumb {
+  background: rgba(17, 25, 37, var(--folio-sb-alpha));
+  border-radius: 999px;
 }
 
 .shortcuts-group-title {

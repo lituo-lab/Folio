@@ -73,9 +73,13 @@ async function main() {
       await page.fill("#folio-login-user", "admin");
       await page.fill("#folio-login-pwd", "1");
       await page.click('button[type="submit"]');
-      await page.waitForSelector(".ProseMirror");
+      await page.waitForSelector(".space-home-hero");
 
-      // 1. AccountModal primary button uses soft enterprise blue (#467cf3 -> rgb(70, 124, 243))
+      // Open AccountModal from TopBar avatar menu to check soft enterprise blue primary button
+      await page.click('.perm-header button[aria-label="关闭"]').catch(() => {});
+      await page.click(".topbar-user-btn");
+      await page.click('.topbar-user-menu button:has-text("账号与成员管理")');
+      await page.waitForSelector(".account-modal .popover-btn.primary");
       const accPrimaryBg = await page.evaluate(() => {
         const btn = document.querySelector(".account-modal .popover-btn.primary");
         return btn ? getComputedStyle(btn).backgroundColor : null;
@@ -83,6 +87,13 @@ async function main() {
       assert(accPrimaryBg === "rgb(70, 124, 243)", `expected soft enterprise blue primary btn, got ${accPrimaryBg}`);
       await page.click('.perm-header button[aria-label="关闭"]');
       await page.waitForTimeout(200);
+
+      // Navigate into a document before asserting doc layout iron rules
+      await page.click('.sidebar-section-actions button[data-tip="新建文档"]');
+      await page.click('.sidebar-context-menu button:has-text("新建文档")');
+      await page.waitForSelector(".doc-title-input");
+      await page.click('.mode-switch-btn:has-text("浏览")');
+      await page.waitForSelector(".doc-title-readonly");
 
       // 2. Zero drag-handle (+ ⋮⋮) DOM in both read and edit mode
       assert((await page.locator(".folio-drag-handle-floating").count()) === 0, "drag handle must be removed in read mode");

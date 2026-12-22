@@ -37,7 +37,7 @@ export function FormatRedoIcon(): ReactElement {
   );
 }
 
-/** 清除格式（倾斜橡皮擦 + 底线） */
+/** 清除文字样式（倾斜橡皮擦 + 底线） */
 export function FormatClearIcon(): ReactElement {
   return (
     <svg {...MAIN_ICON_PROPS}>

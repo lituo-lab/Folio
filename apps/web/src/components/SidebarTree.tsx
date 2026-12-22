@@ -21,6 +21,8 @@ import {
   SidebarContextMenu,
   type SidebarContextMenuTarget
 } from "./SidebarContextMenu";
+import { prefetchDoc } from "../utils/docCache";
+import { findAncestorIds } from "../utils/tree";
 
 interface SidebarTreeProps {
   items: TreeItemSummary[];
@@ -48,21 +50,6 @@ interface SidebarTreeProps {
   onMoveToRoot: (docId: string) => void;
   onMoveDoc: (docId: string, targetParentId: string | null, targetIndex?: number) => Promise<void>;
   onDelete: (docId: string, title: string) => void;
-}
-
-function findAncestorIds(items: TreeItemSummary[], targetId: string): string[] {
-  const path: string[] = [];
-  const walk = (nodes: TreeItemSummary[]): boolean => {
-    for (const node of nodes) {
-      if (node.id === targetId) return true;
-      path.push(node.id);
-      if (node.children.length > 0 && walk(node.children)) return true;
-      path.pop();
-    }
-    return false;
-  };
-  walk(items);
-  return path;
 }
 
 type DropZone = "before" | "inside" | "after";
@@ -176,6 +163,9 @@ function TreeNodeRow(props: TreeNodeRowProps) {
           onDropRow(item.id, parentId, indexInParent, zone);
         }}
         onDragEnd={onDragEndDoc}
+        onMouseEnter={() => {
+          prefetchDoc(item.id);
+        }}
         onClick={(event) => {
           if (event.metaKey || event.ctrlKey) {
             event.preventDefault();
