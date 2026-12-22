@@ -2470,6 +2470,34 @@
   gap: 14px;
 }
 
+.doc-loading-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 200;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--accent) 40%,
+    #60a5fa 60%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: folioProgressSlide 1s ease-in-out infinite;
+}
+
+@keyframes folioProgressSlide {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
 .doc-skeleton {
   display: flex;
   flex-direction: column;

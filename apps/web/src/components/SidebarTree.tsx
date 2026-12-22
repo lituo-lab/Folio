@@ -21,7 +21,7 @@ import {
   SidebarContextMenu,
   type SidebarContextMenuTarget
 } from "./SidebarContextMenu";
-import { prefetchDoc } from "../utils/docCache";
+import { cancelScheduledPrefetch, schedulePrefetchDoc } from "../utils/docCache";
 import { findAncestorIds } from "../utils/tree";
 
 interface SidebarTreeProps {
@@ -164,7 +164,10 @@ function TreeNodeRow(props: TreeNodeRowProps) {
         }}
         onDragEnd={onDragEndDoc}
         onMouseEnter={() => {
-          prefetchDoc(item.id);
+          schedulePrefetchDoc(item.id);
+        }}
+        onMouseLeave={() => {
+          cancelScheduledPrefetch(item.id);
         }}
         onClick={(event) => {
           if (event.metaKey || event.ctrlKey) {

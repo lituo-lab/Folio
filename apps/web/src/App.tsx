@@ -62,6 +62,7 @@ import { isEffectivelyEmptyDoc, useDocumentSync } from "./hooks/useDocumentSync"
 import { useOutlineObserver } from "./hooks/useOutlineObserver";
 import { copyTextWithFallback } from "./utils/clipboard";
 import {
+  awaitInflightOrFetchDoc,
   clearDocCache,
   getCachedDoc,
   invalidateCachedDoc,
@@ -146,6 +147,7 @@ function FolioWorkspace() {
   const [authChecking, setAuthChecking] = useState(!initialCachedUser);
   const [loggedInUser, setLoggedInUser] = useState<UserProfile | null>(initialCachedUser);
   const [docLoading, setDocLoading] = useState(() => /^\/w\/[a-zA-Z0-9_-]+$/.test(window.location.pathname));
+  const loadRequestIdRef = useRef(0);
   const [workspaceDir, setWorkspaceDir] = useState("");
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [activeUserId, setActiveUserId] = useState("admin");
@@ -547,8 +549,9 @@ function FolioWorkspace() {
   const loadDocument = useCallback(
     async (
       docId: string,
-      options?: { historyMode?: "push" | "replace"; preloadedRecord?: DocumentRecord }
+      options?: { historyMode?: "push" | "replace"; preloadedRecord?: DocumentRecord; requestId?: number }
     ) => {
+      const reqId = options?.requestId ?? ++loadRequestIdRef.current;
       const cachedRecord = options?.preloadedRecord ?? getCachedDoc(docId);
       if (!cachedRecord) {
         setDocLoading(true);
@@ -597,6 +600,7 @@ function FolioWorkspace() {
 
         if (cachedRecord) {
           await applyRecord(cachedRecord);
+          if (reqId !== loadRequestIdRef.current) return;
           setDocLoading(false);
           void recordMyRecent(cachedRecord.meta.id)
             .then(setRecentDocs)
@@ -632,12 +636,15 @@ function FolioWorkspace() {
           return;
         }
 
-        const record = await fetchDoc(docId);
+        const record = await awaitInflightOrFetchDoc(docId);
+        if (reqId !== loadRequestIdRef.current) return;
         await applyRecord(record);
+        if (reqId !== loadRequestIdRef.current) return;
         void recordMyRecent(record.meta.id)
           .then(setRecentDocs)
           .catch((err) => console.warn("[Folio] recordMyRecent failed:", err));
       } catch (error) {
+        if (reqId !== loadRequestIdRef.current) return;
         const msg = error instanceof Error ? error.message : "加载文档失败";
         const deniedPayload = error instanceof DocAccessDeniedError ? error.denied : null;
         if (
@@ -656,7 +663,9 @@ function FolioWorkspace() {
           setErrorMessage(msg);
         }
       } finally {
-        setDocLoading(false);
+        if (reqId === loadRequestIdRef.current) {
+          setDocLoading(false);
+        }
       }
     },
     [checkDraftAfterLoad, setConflictState, setLastSavedAt, setRecoverableDraft, setSaveState]
@@ -1045,8 +1054,21 @@ function FolioWorkspace() {
     if (docId === activeDocIdRef.current && activeView === "doc") {
       return;
     }
+    const requestId = ++loadRequestIdRef.current;
+    if (!getCachedDoc(docId)) {
+      if (activeDocIdRef.current) {
+        const freshJson = editorHandleRef.current?.getLatestJSON();
+        if (freshJson) {
+          latestContentRef.current = freshJson;
+        }
+      }
+      setDocLoading(true);
+    }
     await clearPendingSaveTimerAndFlush();
-    await loadDocument(docId, { historyMode: "push" });
+    if (requestId !== loadRequestIdRef.current) {
+      return;
+    }
+    await loadDocument(docId, { historyMode: "push", requestId });
   };
 
   const handleRequestCreateDoc = async (parentId: string | null) => {
@@ -1622,6 +1644,7 @@ function FolioWorkspace() {
       )}
 
       <main className="main-stage">
+        {docLoading && <div className="doc-loading-bar" aria-hidden="true" />}
         <TopBar
           activeView={activeView}
           activeDoc={activeDoc}
