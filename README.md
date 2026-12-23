@@ -70,6 +70,14 @@ node scripts/folio-cli.mjs insert-drawio 1001 ./flow.drawio --title "核心流�
 
 ---
 
+## 远程 MCP
+
+部署者设置 `FOLIO_MCP_ORIGIN` 为 Folio 的公开 HTTPS 源地址，例如 `https://folio.example.com`。HTTPS 部署同时设置 `FOLIO_COOKIE_SECURE=true`。反向代理保留原始 `Host`，并将 `/mcp`、`/mcp/*` 和 `/.well-known/*` 转发给 Folio。Docker Compose 可从部署环境或 `.env` 读取这两项配置。
+
+成员在支持 Streamable HTTP、OAuth 和动态客户端注册的 Agent 中添加 `https://folio.example.com/mcp`，接着在浏览器登录自己的 Folio 账号并授权。可使用 `folio_search_docs`、`folio_list_docs` 和 `folio_get_doc`。文档权限沿用网页端设置。成员可打开同域的 `/mcp/authorizations` 撤销授权。
+
+访问令牌最长有效 8 小时，并随签发它的网页会话失效。到期后从 Agent 重新连接并授权。关闭服务只需清空 `FOLIO_MCP_ORIGIN` 后重启。详见 [远程 MCP 设计](./docs/folio-mcp-design.md)。
+
 ## 配置参考
 
 | 环境变量 | 默认值 | 说明 |
@@ -79,6 +87,7 @@ node scripts/folio-cli.mjs insert-drawio 1001 ./flow.drawio --title "核心流�
 | `FOLIO_DEFAULT_PASSWORD` | `1` | 初始登录密码 |
 | `FOLIO_INVITE_CODE` | `FOLIO-TEAM` | 团队自助注册邀请码 |
 | `FOLIO_COOKIE_SECURE` | `false` | 经反向代理走 HTTPS 时设为 `true` |
+| `FOLIO_MCP_ORIGIN` | 空 | 启用远程只读 MCP 的公开 HTTPS 源地址。本地开发可使用回环 HTTP |
 | `FOLIO_CORS_ORIGINS` | 同源 | 跨域白名单（逗号分隔 Origin） |
 | `FOLIO_SESSION_DAYS` | `14` | 登录态会话有效期（天） |
 | `FOLIO_MAX_WORKSPACE_GB` | 不限 | 工作区附件磁盘配额上限（GB） |

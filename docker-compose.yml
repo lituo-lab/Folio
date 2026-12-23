@@ -11,6 +11,8 @@ services:
       - FOLIO_HOST=0.0.0.0
       - FOLIO_PORT=4310
       - FOLIO_WORKSPACE=/data/workspace
+      - FOLIO_MCP_ORIGIN=${FOLIO_MCP_ORIGIN:-}
+      - FOLIO_COOKIE_SECURE=${FOLIO_COOKIE_SECURE:-false}
     volumes:
       - ./workspace:/data/workspace
     healthcheck:
