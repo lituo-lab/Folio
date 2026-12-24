@@ -17,6 +17,8 @@ import { AuthDatabase } from "./authDb.js";
 import { CollabHub } from "./collabHub.js";
 import { WorkspaceGitHistory } from "./gitHistory.js";
 import { createServerHttpContext } from "./httpContext.js";
+import { listVisibleDocs, searchVisibleDocs } from "./documentQueries.js";
+import { registerFolioMcp } from "./mcp/registerMcp.js";
 import { registerAuthRoutes } from "./routes/authRoutes.js";
 import { registerShareRoutes } from "./routes/shareRoutes.js";
 import { registerSpaceAndPermissionRoutes } from "./routes/spaceAndPermissionRoutes.js";
@@ -107,7 +109,17 @@ const collabHub = new CollabHub(store.docsDir, {
   }
 });
 
-const app = Fastify({ logger: true });
+const app = Fastify({
+  trustProxy: process.env.FOLIO_TRUST_PROXY?.split(",").map((item) => item.trim()).filter(Boolean) ?? [],
+  logger: {
+    serializers: {
+      req(request) {
+        const url = request.url?.startsWith("/mcp/oauth/") ? request.url.split("?")[0] : request.url;
+        return { method: request.method, url, hostname: request.hostname, remoteAddress: request.ip };
+      }
+    }
+  }
+});
 const allowedCorsOrigins = (process.env.FOLIO_CORS_ORIGINS || "")
   .split(",")
   .map((item) => item.trim())
@@ -128,7 +140,8 @@ await app.register(cors, {
     }
     callback(null, false);
   },
-  credentials: true
+  credentials: true,
+  exposedHeaders: ["WWW-Authenticate", "MCP-Protocol-Version"]
 });
 await app.register(fastifyWebsocket);
 await app.register(multipart, {
@@ -156,6 +169,8 @@ const {
 } = httpCtx;
 
 registerAuthRoutes(app, httpCtx);
+const mcpOrigin = process.env.FOLIO_MCP_ORIGIN?.trim();
+if (mcpOrigin) await registerFolioMcp(app, httpCtx, mcpOrigin);
 registerShareRoutes(app, httpCtx);
 registerSpaceAndPermissionRoutes(app, httpCtx, gitHistory);
 
@@ -198,13 +213,7 @@ app.get<{ Querystring: { owner?: string } }>("/api/tree", async (request, reply)
   if (!user) {
     return reply.code(401).send({ error: "请先登录" });
   }
-  const requestedOwner = request.query.owner?.trim();
-  if (requestedOwner === "__shared__") {
-    const items = await store.getSharedWithMeTreeSummary(user);
-    return { items };
-  }
-  const items = await store.getTreeSummary(requestedOwner || user.id, user);
-  return { items };
+  return { items: await listVisibleDocs(httpCtx, user, request.query.owner) };
 });
 
 app.post<{
@@ -986,60 +995,7 @@ app.get<{ Querystring: { q?: string; owner?: string } }>("/api/search", async (r
   if (!user) {
     return reply.code(401).send({ error: "请先登录" });
   }
-  const rawQuery = (request.query.q ?? "").trim();
-  const requestedOwner = request.query.owner?.trim();
-  const isSharedScope = requestedOwner === "__shared__";
-  const publicIds = isSharedScope
-    ? new Set((await store.listUsers()).filter((u) => u.spaceType === "public").map((u) => u.id))
-    : null;
-  const candidates = authDb.querySearchDocs(
-    rawQuery,
-    isSharedScope ? undefined : requestedOwner,
-    80
-  );
-  const needle = rawQuery.toLowerCase();
-  const items: Array<{
-    id: string;
-    docNumber: number;
-    spaceOwnerId: string;
-    title: string;
-    updatedAt: string;
-    snippet: string;
-  }> = [];
-  for (const row of candidates) {
-    const rawMeta = await store.readRawMeta(row.doc_id);
-    if (!rawMeta) continue;
-    if (AuthDatabase.resolveEffectiveRole(user, rawMeta) === "none") continue;
-    if (isSharedScope) {
-      const spaceId = rawMeta.spaceOwnerId || rawMeta.ownerId;
-      if (spaceId === user.id || publicIds?.has(spaceId)) continue;
-      const hasExplicitAcl = (rawMeta.acl ?? []).some((e) => e.principalId === user.id);
-      const isTeamVisible =
-        rawMeta.visibility === "workspace" ||
-        rawMeta.visibility === "workspace-read" ||
-        rawMeta.visibility === "public";
-      if (!hasExplicitAcl && !isTeamVisible) continue;
-    }
-    let snippet = row.body_text.slice(0, 120).replace(/\s+/g, " ").trim();
-    if (needle) {
-      const idx = row.body_text.toLowerCase().indexOf(needle);
-      if (idx >= 0) {
-        const start = Math.max(0, idx - 32);
-        const end = Math.min(row.body_text.length, idx + needle.length + 80);
-        snippet = `${start > 0 ? "…" : ""}${row.body_text.slice(start, end).replace(/\s+/g, " ")}${end < row.body_text.length ? "…" : ""}`;
-      }
-    }
-    items.push({
-      id: row.doc_id,
-      docNumber: Number(row.doc_number),
-      spaceOwnerId: row.space_owner_id,
-      title: row.title,
-      updatedAt: row.updated_at,
-      snippet
-    });
-    if (items.length >= 40) break;
-  }
-  return { items };
+  return { items: await searchVisibleDocs(httpCtx, user, request.query.q ?? "", request.query.owner) };
 });
 
 app.get<{ Querystring: { owner?: string } }>("/api/trash", async (request, reply) => {
@@ -1273,7 +1229,8 @@ app.get<{ Params: { docId: string } }>(
   }
 );
 
-if (existsSync(path.join(webDistDir, "index.html"))) {
+const hasWebBuild = existsSync(path.join(webDistDir, "index.html"));
+if (hasWebBuild) {
   await app.register(fastifyStatic, {
     root: webDistDir,
     prefix: "/",
@@ -1285,14 +1242,16 @@ if (existsSync(path.join(webDistDir, "index.html"))) {
       }
     }
   });
-  app.setNotFoundHandler(async (request, reply) => {
-    if (request.url.startsWith("/api/") || request.url.startsWith("/collab/")) {
-      return reply.code(404).send({ error: "Not found" });
-    }
-    reply.header("Cache-Control", "no-cache");
-    return reply.sendFile("index.html");
-  });
 }
+
+app.setNotFoundHandler(async (request, reply) => {
+  const requestPath = request.url.split("?", 1)[0];
+  if (!hasWebBuild || /^\/(?:api|collab|mcp|\.well-known)(?:\/|$)/.test(requestPath)) {
+    return reply.code(404).send({ error: "Not found" });
+  }
+  reply.header("Cache-Control", "no-cache");
+  return reply.sendFile("index.html");
+});
 
 await app.listen({ port, host });
 

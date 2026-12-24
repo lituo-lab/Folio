@@ -14,11 +14,13 @@
     "@fastify/static": "^11.0.0",
     "@fastify/websocket": "^11.3.8",
     "@folio/shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "fastify": "^5.3.2",
     "lib0": "^0.2.120",
     "nanoid": "^5.1.5",
     "y-protocols": "^1.0.7",
-    "yjs": "^13.6.33"
+    "yjs": "^13.6.33",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/node": "^22.15.3",
