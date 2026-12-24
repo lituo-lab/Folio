@@ -110,6 +110,7 @@ const collabHub = new CollabHub(store.docsDir, {
 });
 
 const app = Fastify({
+  trustProxy: process.env.FOLIO_TRUST_PROXY?.split(",").map((item) => item.trim()).filter(Boolean) ?? [],
   logger: {
     serializers: {
       req(request) {
@@ -1196,7 +1197,8 @@ app.get<{ Params: { docId: string } }>(
   }
 );
 
-if (existsSync(path.join(webDistDir, "index.html"))) {
+const hasWebBuild = existsSync(path.join(webDistDir, "index.html"));
+if (hasWebBuild) {
   await app.register(fastifyStatic, {
     root: webDistDir,
     prefix: "/",
@@ -1208,14 +1210,16 @@ if (existsSync(path.join(webDistDir, "index.html"))) {
       }
     }
   });
-  app.setNotFoundHandler(async (request, reply) => {
-    if (request.url.startsWith("/api/") || request.url.startsWith("/collab/")) {
-      return reply.code(404).send({ error: "Not found" });
-    }
-    reply.header("Cache-Control", "no-cache");
-    return reply.sendFile("index.html");
-  });
 }
+
+app.setNotFoundHandler(async (request, reply) => {
+  const requestPath = request.url.split("?", 1)[0];
+  if (!hasWebBuild || /^\/(?:api|collab|mcp|\.well-known)(?:\/|$)/.test(requestPath)) {
+    return reply.code(404).send({ error: "Not found" });
+  }
+  reply.header("Cache-Control", "no-cache");
+  return reply.sendFile("index.html");
+});
 
 await app.listen({ port, host });
 

@@ -5,6 +5,9 @@ import { DatabaseSync } from "node:sqlite";
 export const oauthSecret = () => randomBytes(32).toString("base64url");
 const digest = (secret: string) => createHash("sha256").update(secret).digest("base64url");
 export const ACCESS_TTL = 8 * 60 * 60;
+const PENDING_CLIENT_TTL_MS = 24 * 60 * 60 * 1000;
+const AUTHORIZED_CLIENT_TTL_MS = 90 * PENDING_CLIENT_TTL_MS;
+const CODE_TTL_MS = 120_000;
 
 export interface Client {
   id: string;
@@ -29,7 +32,8 @@ export class McpOAuthStore {
     this.db.exec(`
       PRAGMA busy_timeout = 3000;
       CREATE TABLE IF NOT EXISTS mcp_clients (
-        id TEXT PRIMARY KEY, name TEXT NOT NULL, redirects TEXT NOT NULL, expires INTEGER NOT NULL
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, redirects TEXT NOT NULL, expires INTEGER NOT NULL,
+        authorized INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS mcp_codes (
         hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, session_hash TEXT NOT NULL,
@@ -42,7 +46,35 @@ export class McpOAuthStore {
         expires INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS mcp_access_user ON mcp_access(user_id);
+      CREATE INDEX IF NOT EXISTS mcp_clients_expires ON mcp_clients(expires);
     `);
+    const columns = this.db.prepare("PRAGMA table_info(mcp_clients)").all();
+    if (!columns.some((column) => column.name === "authorized")) {
+      this.migrateClientExpiry();
+    }
+  }
+
+  private migrateClientExpiry() {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const now = Date.now();
+      this.db.exec("ALTER TABLE mcp_clients ADD COLUMN authorized INTEGER NOT NULL DEFAULT 0");
+      this.db.prepare(`
+        UPDATE mcp_clients SET authorized = 1 WHERE EXISTS (
+          SELECT 1 FROM mcp_access WHERE client_id = mcp_clients.id AND expires > ?
+        )
+      `).run(now);
+      // Legacy registrations had a 90-day TTL from creation, even before any exchange.
+      this.db.prepare(`
+        UPDATE mcp_clients SET expires = MAX(expires - ?, COALESCE((
+          SELECT MAX(expires) FROM mcp_codes WHERE client_id = mcp_clients.id AND expires > ?
+        ), 0)) WHERE authorized = 0
+      `).run(AUTHORIZED_CLIENT_TTL_MS - PENDING_CLIENT_TTL_MS, now);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   close() {
@@ -60,10 +92,10 @@ export class McpOAuthStore {
     const id = oauthSecret();
     const now = Date.now();
     const row = this.db.prepare(`
-      INSERT INTO mcp_clients
+      INSERT INTO mcp_clients (id, name, redirects, expires)
       SELECT ?, ?, ?, ? WHERE (SELECT count(*) FROM mcp_clients WHERE expires > ?) < 5000
       RETURNING id
-    `).get(id, name, JSON.stringify(redirects), now + 90 * 24 * 60 * 60 * 1000, now);
+    `).get(id, name, JSON.stringify(redirects), now + PENDING_CLIENT_TTL_MS, now);
     return row ? { id, name, redirects } : null;
   }
 
@@ -77,8 +109,10 @@ export class McpOAuthStore {
     const code = oauthSecret();
     // Browser sessions use a hex SHA-256 digest in AuthDatabase.
     const sessionHash = createHash("sha256").update(session).digest("hex");
+    const expires = Date.now() + CODE_TTL_MS;
     this.db.prepare("INSERT INTO mcp_codes VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(digest(code), userId, sessionHash, clientId, redirect, challenge, resource, Date.now() + 120_000);
+      .run(digest(code), userId, sessionHash, clientId, redirect, challenge, resource, expires);
+    this.db.prepare("UPDATE mcp_clients SET expires = MAX(expires, ?) WHERE id = ?").run(expires, clientId);
     return code;
   }
 
@@ -101,6 +135,8 @@ export class McpOAuthStore {
         digest(token), oauthSecret(), grant.user_id, grant.session_hash, grant.client_id, grant.resource,
         now + ACCESS_TTL * 1000
       );
+      this.db.prepare("UPDATE mcp_clients SET authorized = 1, expires = ? WHERE id = ?")
+        .run(now + AUTHORIZED_CLIENT_TTL_MS, client);
       this.db.exec("COMMIT");
       return token;
     } catch (error) {
@@ -121,9 +157,9 @@ export class McpOAuthStore {
 
   activeGrants(userId: string) {
     return this.db.prepare(`
-      SELECT mcp_access.id, mcp_clients.name, mcp_access.expires FROM mcp_access
-      JOIN mcp_clients ON mcp_clients.id = mcp_access.client_id
-      JOIN sessions ON sessions.token = mcp_access.session_hash
+      SELECT mcp_access.id, COALESCE(mcp_clients.name, 'MCP 客户端') AS name, mcp_access.expires FROM mcp_access
+      LEFT JOIN mcp_clients ON mcp_clients.id = mcp_access.client_id
+      JOIN sessions ON sessions.token = mcp_access.session_hash AND sessions.user_id = mcp_access.user_id
       WHERE mcp_access.user_id = ? AND mcp_access.expires > ? AND sessions.expires_at > ?
       ORDER BY mcp_access.expires DESC
     `).all(userId, Date.now(), new Date().toISOString()) as Array<{ id: string; name: string; expires: number }>;

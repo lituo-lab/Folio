@@ -12,6 +12,9 @@ import { McpOAuthStore } from "./oauthStore.js";
 const identifier = z.string().trim().min(1).max(200);
 const offsetInput = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional();
 const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
+const rebuiltRequestHeaders = new Set([
+  "authorization", "cookie", "content-length", "content-encoding", "transfer-encoding"
+]);
 
 function result(data: Record<string, unknown>) {
   return { structuredContent: data, content: [{ type: "text" as const, text: JSON.stringify(data) }] };
@@ -134,7 +137,7 @@ export async function registerFolioMcp(app: FastifyInstance, ctx: ServerHttpCont
           await server.connect(transport);
           const headers = new Headers();
           for (const [key, value] of Object.entries(request.headers)) {
-            if (value && key !== "authorization" && key !== "cookie") {
+            if (value && !rebuiltRequestHeaders.has(key)) {
               headers.set(key, Array.isArray(value) ? value.join(", ") : value);
             }
           }
@@ -143,7 +146,9 @@ export async function registerFolioMcp(app: FastifyInstance, ctx: ServerHttpCont
             new Request(resource, { method: request.method, headers, body }),
             { parsedBody: request.body ?? null }
           );
-          response.headers.forEach((value, key) => reply.header(key, value));
+          response.headers.forEach((value, key) => {
+            if (key !== "content-length" && key !== "transfer-encoding") reply.header(key, value);
+          });
           const output = response.body ? Buffer.from(await response.arrayBuffer()) : undefined;
           return reply.code(response.status).send(output);
         } finally {
