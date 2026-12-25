@@ -26,4 +26,4 @@
 1. Open Chrome DevTools (**Performance** tab or **Sources** tab) before or right when the freeze occurs, or use Chrome's **Task Manager** (`Shift+Esc`) to confirm 100% CPU on the tab process.
 2. In DevTools **Sources**, click **Pause script execution** (`F8` / `Cmd+\`) while hung to inspect the exact stuck Call Stack.
 3. Alternatively, start a short **Performance** recording across document switches to capture the flamegraph of the blocking task.
-4. Report the active URL (`/w/<num>?mode=...`), the previous document switched from, whether multiple tabs were open, and any Console error/warning or paused stack trace.
+4. Report the active URL (`/page/<num>?mode=...`), the previous document switched from, whether multiple tabs were open, and any Console error/warning or paused stack trace.

@@ -149,7 +149,7 @@ function FolioWorkspace() {
   const initialCachedUser = useMemo(() => readCachedUser(), []);
   const [authChecking, setAuthChecking] = useState(!initialCachedUser);
   const [loggedInUser, setLoggedInUser] = useState<UserProfile | null>(initialCachedUser);
-  const [docLoading, setDocLoading] = useState(() => /^\/w\/[a-zA-Z0-9_-]+$/.test(window.location.pathname));
+  const [docLoading, setDocLoading] = useState(() => /^\/page\/[a-zA-Z0-9_-]+$/.test(window.location.pathname));
   const loadRequestIdRef = useRef(0);
   const [workspaceDir, setWorkspaceDir] = useState("");
   const [users, setUsers] = useState<UserProfile[]>([]);
@@ -650,12 +650,12 @@ function FolioWorkspace() {
           );
           if (record.meta.docNumber) {
             const keepHash =
-              pendingHashSlugRef.current && window.location.pathname === `/w/${record.meta.docNumber}`
+              pendingHashSlugRef.current && window.location.pathname === `/page/${record.meta.docNumber}`
                 ? `#${pendingHashSlugRef.current}`
                 : "";
             const modeSearch = window.location.search;
-            const nextUrl = `/w/${record.meta.docNumber}${modeSearch}${keepHash}`;
-            if (options?.historyMode === "push" && window.location.pathname !== `/w/${record.meta.docNumber}`) {
+            const nextUrl = `/page/${record.meta.docNumber}${modeSearch}${keepHash}`;
+            if (options?.historyMode === "push" && window.location.pathname !== `/page/${record.meta.docNumber}`) {
               window.history.pushState(null, "", nextUrl);
             } else {
               window.history.replaceState(null, "", nextUrl);
@@ -798,7 +798,7 @@ function FolioWorkspace() {
           setOutline([]);
           setSpaceHome(null);
           setActiveView("denied");
-          setDeniedInfo({ ref: `/${spaceId}`, message: homeResult.message });
+          setDeniedInfo({ ref: `/space/${spaceId}`, message: homeResult.message });
           return;
         }
         activeDocIdRef.current = null;
@@ -807,7 +807,7 @@ function FolioWorkspace() {
         setOutline([]);
         setSpaceHome(homeResult);
         setActiveView("home");
-        const targetPath = `/${encodeURIComponent(homeResult.owner.username)}`;
+        const targetPath = `/space/${encodeURIComponent(homeResult.owner.username)}`;
         if (options?.historyMode === "push" && window.location.pathname !== targetPath) {
           window.history.pushState(null, "", targetPath);
         } else {
@@ -876,7 +876,7 @@ function FolioWorkspace() {
       prefetchedDoc?: { ref: string; result: DocumentRecord | Error }
     ) => {
       const pathname = window.location.pathname;
-      const docMatch = pathname.match(/^\/w\/([a-zA-Z0-9_-]+)$/);
+      const docMatch = pathname.match(/^\/page\/([a-zA-Z0-9_-]+)$/);
       if (docMatch) {
         const ref = docMatch[1];
         setDocLoading(true);
@@ -915,7 +915,7 @@ function FolioWorkspace() {
         return;
       }
 
-      const spaceMatch = pathname.match(/^\/([a-zA-Z0-9_-]+)$/);
+      const spaceMatch = pathname.match(/^\/space\/([a-zA-Z0-9_-]+)$/);
       if (spaceMatch) {
         const seg = spaceMatch[1].toLowerCase();
         const targetSpaceUser = userList.find(
@@ -945,7 +945,7 @@ function FolioWorkspace() {
         fetchHealth()
           .then((health) => setWorkspaceDir(health.workspaceDir))
           .catch(() => {});
-        const docMatch = window.location.pathname.match(/^\/w\/([a-zA-Z0-9_-]+)$/);
+        const docMatch = window.location.pathname.match(/^\/page\/([a-zA-Z0-9_-]+)$/);
         const docPromise = docMatch
           ? fetchDoc(docMatch[1]).catch((err: unknown) =>
               err instanceof Error ? err : new Error("加载文档失败")
@@ -1865,10 +1865,10 @@ function FolioWorkspace() {
           onFocusCollabPeer={(clientId) => editorHandleRef.current?.scrollToCollabPeer(clientId)}
           onSelectDoc={(docId) => void handleSelectDoc(docId)}
           onCopyDocLink={(docNumber) => {
-            const url = `${window.location.origin}/w/${docNumber}`;
+            const url = `${window.location.origin}/page/${docNumber}`;
             void copyTextWithFallback(url).then((ok) => {
               if (ok) {
-                showToast(`已复制 /w/${docNumber}`);
+                showToast(`已复制 /page/${docNumber}`);
               } else {
                 setErrorMessage("复制链接失败，请手动复制地址栏");
               }
@@ -2264,7 +2264,7 @@ function FolioWorkspace() {
                   onNavigateDoc={(targetId) => {
                     const matched = allDocs.find((d) => d.id === targetId);
                     const ref = matched?.docNumber ? String(matched.docNumber) : encodeURIComponent(targetId);
-                    window.open(`/w/${ref}`, "_blank", "noopener,noreferrer");
+                    window.open(`/page/${ref}`, "_blank", "noopener,noreferrer");
                   }}
                   onRequestComment={(draft) => {
                     if (!canCommentActiveDoc) return;

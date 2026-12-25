@@ -260,7 +260,7 @@ async function main() {
       const pageErrors = [];
       page.on("pageerror", (e) => pageErrors.push(e.message));
 
-      await page.goto(`${baseUrl}/w/${docLiteral.meta.docNumber}`, { waitUntil: "networkidle" });
+      await page.goto(`${baseUrl}/page/${docLiteral.meta.docNumber}`, { waitUntil: "networkidle" });
       await page.fill("#folio-login-user", "admin");
       await page.fill("#folio-login-pwd", "1");
       await page.click('button[type="submit"]');
@@ -317,7 +317,7 @@ async function main() {
       const pageHash = await ctx.newPage();
       pageHash.on("pageerror", (e) => pageErrors.push(e.message));
       await pageHash.goto(
-        `${baseUrl}/w/${docLiteral.meta.docNumber}#${encodeURIComponent("第十章-底部结论")}`,
+        `${baseUrl}/page/${docLiteral.meta.docNumber}#${encodeURIComponent("第十章-底部结论")}`,
         { waitUntil: "networkidle" }
       );
       await pageHash.waitForSelector(".ProseMirror");

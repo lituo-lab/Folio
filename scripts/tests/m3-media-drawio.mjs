@@ -288,7 +288,7 @@ async function main() {
         // 5b. Authenticated edit mode: DrawIO XML modal Esc close & video delete button works
         const adminCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
         const page = await adminCtx.newPage();
-        await page.goto(`${baseUrl}/w/${docNumber}`, { waitUntil: "networkidle" });
+        await page.goto(`${baseUrl}/page/${docNumber}`, { waitUntil: "networkidle" });
         await page.fill("#folio-login-user", "admin");
         await page.fill("#folio-login-pwd", "1");
         await page.click('button[type="submit"]');
@@ -297,7 +297,7 @@ async function main() {
         if (await closeAcc.isVisible().catch(() => false)) {
           await closeAcc.click();
         }
-        await page.goto(`${baseUrl}/w/${docNumber}`, { waitUntil: "networkidle" });
+        await page.goto(`${baseUrl}/page/${docNumber}`, { waitUntil: "networkidle" });
         await page.waitForSelector(".folio-drawio-block");
         const closeAcc2 = page.locator('.perm-header button[aria-label="关闭"]');
         if (await closeAcc2.isVisible().catch(() => false)) {

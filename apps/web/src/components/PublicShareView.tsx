@@ -169,7 +169,7 @@ export function PublicShareView(props: PublicShareViewProps) {
           <span>Folio 只读分享</span>
           <span className="doc-num-pill">#{doc.meta.docNumber}</span>
         </div>
-        <a href={`/w/${doc.meta.docNumber}`} className="popover-btn ghost" style={{ textDecoration: "none" }}>
+        <a href={`/page/${doc.meta.docNumber}`} className="popover-btn ghost" style={{ textDecoration: "none" }}>
           登录工作台打开
         </a>
       </header>

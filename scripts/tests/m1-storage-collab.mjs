@@ -327,8 +327,8 @@ async function main() {
 
         const pA2 = await ctxAdmin.newPage();
         await Promise.all([
-          pA1.goto(`${baseUrl}/w/${pubDocNum}`, { waitUntil: "networkidle" }),
-          pA2.goto(`${baseUrl}/w/${pubDocNum}`, { waitUntil: "networkidle" })
+          pA1.goto(`${baseUrl}/page/${pubDocNum}`, { waitUntil: "networkidle" }),
+          pA2.goto(`${baseUrl}/page/${pubDocNum}`, { waitUntil: "networkidle" })
         ]);
         await pA1.waitForTimeout(800);
         const bodyText = await pA1.evaluate(() => document.querySelector(".ProseMirror")?.textContent || "");
@@ -368,7 +368,7 @@ async function main() {
             })
           );
         }, pubDocId);
-        await pA1.goto(`${baseUrl}/w/${pubDocNum}`, { waitUntil: "networkidle" });
+        await pA1.goto(`${baseUrl}/page/${pubDocNum}`, { waitUntil: "networkidle" });
         await pA1.fill("#folio-login-user", "alice");
         await pA1.fill("#folio-login-pwd", "alicepassword");
         await pA1.click('button[type="submit"]');

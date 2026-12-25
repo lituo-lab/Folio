@@ -91,7 +91,7 @@ async function main() {
       token
     );
 
-    chrome = await launchChromeTab(9368, path.join(tmpRoot, "prof"), `${baseUrl}/w/${childA.meta.docNumber}`);
+    chrome = await launchChromeTab(9368, path.join(tmpRoot, "prof"), `${baseUrl}/page/${childA.meta.docNumber}`);
     await waitForSelector(chrome.cdp, "#folio-login-user");
     await chrome.cdp.eval(`(() => {
       const setVal = (sel, val) => {
@@ -205,9 +205,9 @@ async function main() {
       viewport: document.querySelector('meta[name="viewport"]')?.getAttribute("content") || ""
     })`);
     assert(homeStats.rows === 10 && homeStats.expandBtn, `unexpected SpaceHome preview: ${JSON.stringify(homeStats)}`);
-    assert(/^\/[a-zA-Z0-9_-]+$/.test(homeStats.pathname), `expected /username path, got ${homeStats.pathname}`);
+    assert(/^\/space\/[a-zA-Z0-9_-]+$/.test(homeStats.pathname), `expected /space/username path, got ${homeStats.pathname}`);
     assert(homeStats.viewport === "width=1280", `expected desktop viewport width=1280, got ${homeStats.viewport}`);
-    console.log("M8-7. SpaceHome cap, /username URL & desktop viewport OK");
+    console.log("M8-7. SpaceHome cap, /space/username URL & desktop viewport OK");
 
     console.log("\nALL M8 UX, SHARES V2, SEARCH & PERF GATES PASSED.");
   } finally {

@@ -36,7 +36,7 @@ function createTools(ctx: ServerHttpContext, user: UserProfile, origin: string) 
     annotations
   }, async ({ query, owner, limit = 10 }) => {
     const items = await searchVisibleDocs(ctx, user, query, owner);
-    return result({ items: items.slice(0, limit).map((item) => ({ ...item, url: `${origin}/w/${item.docNumber}` })) });
+    return result({ items: items.slice(0, limit).map((item) => ({ ...item, url: `${origin}/page/${item.docNumber}` })) });
   });
 
   server.registerTool("folio_list_docs", {
@@ -61,7 +61,7 @@ function createTools(ctx: ServerHttpContext, user: UserProfile, origin: string) 
       }
       items.push({
         id: node.id, docNumber: node.docNumber, parentId, title: node.title, updatedAt: node.updatedAt,
-        url: `${origin}/w/${node.docNumber}`
+        url: `${origin}/page/${node.docNumber}`
       });
     }
     return result({ items, nextOffset: stack.length ? offset + items.length : null });
@@ -90,7 +90,7 @@ function createTools(ctx: ServerHttpContext, user: UserProfile, origin: string) 
     return result({
       id: doc.meta.id, docNumber: doc.meta.docNumber, title: doc.meta.title, revision: doc.meta.revision,
       updatedAt: doc.meta.updatedAt, effectiveRole: AuthDatabase.resolveEffectiveRole(user, doc.meta),
-      url: `${origin}/w/${doc.meta.docNumber}`, format, ...pageText(body, offset, limit)
+      url: `${origin}/page/${doc.meta.docNumber}`, format, ...pageText(body, offset, limit)
     });
   });
   return server;

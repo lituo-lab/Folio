@@ -177,7 +177,7 @@ export function SpaceHomeView(props: SpaceHomeViewProps) {
     await onSaveHome({ pinnedDocIds: next });
   };
 
-  const spaceUrl = `${window.location.origin}/${encodeURIComponent(home.owner.username)}`;
+  const spaceUrl = `${window.location.origin}/space/${encodeURIComponent(home.owner.username)}`;
   const spaceTitle =
     home.owner.spaceType === "public"
       ? home.owner.displayName
@@ -204,14 +204,14 @@ export function SpaceHomeView(props: SpaceHomeViewProps) {
                   void copyTextWithFallback(spaceUrl).then((ok) => {
                     if (ok) {
                       setCopiedUrl(true);
-                      onNotice?.(`已复制空间主页 /${home.owner.username}`);
+                      onNotice?.(`已复制空间主页 /space/${home.owner.username}`);
                       window.setTimeout(() => setCopiedUrl(false), 1500);
                     }
                   });
                 }}
               >
                 {copiedUrl ? <Check size={11} /> : <Copy size={11} />}
-                <span>/{home.owner.username}</span>
+                <span>/space/{home.owner.username}</span>
               </button>
             </div>
             {editing ? (

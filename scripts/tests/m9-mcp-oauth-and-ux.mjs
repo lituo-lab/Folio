@@ -378,6 +378,10 @@ async function main() {
     });
     const docText = readFlushed.json?.result?.structuredContent?.text || "";
     assert(docText.includes("LIVE_COLLAB_EDIT_904"), `expected flushed live collab edit in folio_get_doc, got ${docText}`);
+    assert(
+      readFlushed.json?.result?.structuredContent?.url === `${baseUrl}/page/${alicePrivate.meta.docNumber}`,
+      `expected /page/<num> url in folio_get_doc, got ${readFlushed.json?.result?.structuredContent?.url}`
+    );
     collab.ws.close();
     console.log("M9-3. MCP indented JSON, ACL isolation, unknown owner guard & collab flush OK");
 

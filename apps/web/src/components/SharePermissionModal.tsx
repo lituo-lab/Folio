@@ -182,7 +182,7 @@ export function SharePermissionModal(props: SharePermissionModalProps) {
 
   const ownerUser = users.find((u) => u.id === meta.ownerId);
   const ownerLabel = ownerUser ? ownerUser.displayName : meta.ownerId;
-  const internalUrl = `${window.location.origin}/w/${meta.docNumber}`;
+  const internalUrl = `${window.location.origin}/page/${meta.docNumber}`;
   const shareUrl = meta.share?.token
     ? `${window.location.origin}/share/${meta.share.token}`
     : "";
@@ -853,7 +853,7 @@ export function SharePermissionModal(props: SharePermissionModalProps) {
               }}
             >
               {copiedInternal ? <Check size={13} /> : <Link2 size={13} />}
-              <span>{copiedInternal ? "已复制内部链接" : `复制内部链接 (/w/${meta.docNumber})`}</span>
+              <span>{copiedInternal ? "已复制内部链接" : `复制内部链接 (/page/${meta.docNumber})`}</span>
             </button>
           </div>
         </div>

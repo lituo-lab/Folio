@@ -173,7 +173,7 @@ function TreeNodeRow(props: TreeNodeRowProps) {
         onClick={(event) => {
           if (event.metaKey || event.ctrlKey) {
             event.preventDefault();
-            window.open(`/w/${item.docNumber}`, "_blank", "noopener,noreferrer");
+            window.open(`/page/${item.docNumber}`, "_blank", "noopener,noreferrer");
             return;
           }
           onSelect(item.id);
@@ -181,7 +181,7 @@ function TreeNodeRow(props: TreeNodeRowProps) {
         onAuxClick={(event) => {
           if (event.button === 1) {
             event.preventDefault();
-            window.open(`/w/${item.docNumber}`, "_blank", "noopener,noreferrer");
+            window.open(`/page/${item.docNumber}`, "_blank", "noopener,noreferrer");
           }
         }}
         onContextMenu={(event) => {
@@ -817,7 +817,7 @@ export function SidebarTree(props: SidebarTreeProps) {
                         onClick={(event) => {
                           if (event.metaKey || event.ctrlKey) {
                             event.preventDefault();
-                            window.open(`/w/${doc.docNumber}`, "_blank", "noopener,noreferrer");
+                            window.open(`/page/${doc.docNumber}`, "_blank", "noopener,noreferrer");
                             return;
                           }
                           onOpenQuickDoc(doc.id);
@@ -825,7 +825,7 @@ export function SidebarTree(props: SidebarTreeProps) {
                         onAuxClick={(event) => {
                           if (event.button === 1) {
                             event.preventDefault();
-                            window.open(`/w/${doc.docNumber}`, "_blank", "noopener,noreferrer");
+                            window.open(`/page/${doc.docNumber}`, "_blank", "noopener,noreferrer");
                           }
                         }}
                       >
@@ -871,7 +871,7 @@ export function SidebarTree(props: SidebarTreeProps) {
                       onClick={(event) => {
                         if (event.metaKey || event.ctrlKey) {
                           event.preventDefault();
-                          window.open(`/w/${doc.docNumber}`, "_blank", "noopener,noreferrer");
+                          window.open(`/page/${doc.docNumber}`, "_blank", "noopener,noreferrer");
                           return;
                         }
                         onOpenQuickDoc(doc.id);
@@ -879,7 +879,7 @@ export function SidebarTree(props: SidebarTreeProps) {
                       onAuxClick={(event) => {
                         if (event.button === 1) {
                           event.preventDefault();
-                          window.open(`/w/${doc.docNumber}`, "_blank", "noopener,noreferrer");
+                          window.open(`/page/${doc.docNumber}`, "_blank", "noopener,noreferrer");
                         }
                       }}
                     >

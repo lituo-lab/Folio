@@ -1534,7 +1534,7 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
             hideHeadingAnchorTimerRef.current = window.setTimeout(() => setHoverHeadingAnchor(null), 160);
           }}
           onClick={() => {
-            const url = `${window.location.origin}/w/${docNumber}#${encodeURIComponent(hoverHeadingAnchor.slug)}`;
+            const url = `${window.location.origin}/page/${docNumber}#${encodeURIComponent(hoverHeadingAnchor.slug)}`;
             void copyTextWithFallback(url).then((ok) => {
               if (ok) {
                 onNoticeRef.current?.(`已复制章节链接 #${hoverHeadingAnchor.slug}`);

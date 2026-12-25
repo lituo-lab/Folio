@@ -172,7 +172,7 @@ async function runPlaywrightChecks(baseUrl, adminToken, targetDocNumber) {
     const pageErrors = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
-    await page.goto(`${baseUrl}/w/${targetDocNumber}`, { waitUntil: "networkidle" });
+    await page.goto(`${baseUrl}/page/${targetDocNumber}`, { waitUntil: "networkidle" });
     // First-login default password prompt opens AccountModal; close it before UI checks
     const closeBtn = page.locator('.perm-header button[aria-label="关闭"]');
     if (await closeBtn.isVisible().catch(() => false)) {
@@ -314,7 +314,7 @@ async function runPlaywrightChecks(baseUrl, adminToken, targetDocNumber) {
     await context.setOffline(false);
     const page2 = await context.newPage();
     page2.on("pageerror", (err) => pageErrors.push(err.message));
-    await page2.goto(`${baseUrl}/w/${targetDocNumber}`, { waitUntil: "networkidle" });
+    await page2.goto(`${baseUrl}/page/${targetDocNumber}`, { waitUntil: "networkidle" });
     const closeBtn2 = page2.locator('.perm-header button[aria-label="关闭"]');
     if (await closeBtn2.isVisible().catch(() => false)) {
       await closeBtn2.click();

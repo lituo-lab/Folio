@@ -244,7 +244,7 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
             onClick={() => {
               const target = contextMenu.doc;
               onClose();
-              const url = `${window.location.origin}/w/${target.docNumber}`;
+              const url = `${window.location.origin}/page/${target.docNumber}`;
               void copyTextWithFallback(url);
             }}
           >
@@ -256,7 +256,7 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
             onClick={() => {
               const target = contextMenu.doc;
               onClose();
-              window.open(`/w/${target.docNumber}`, "_blank", "noopener,noreferrer");
+              window.open(`/page/${target.docNumber}`, "_blank", "noopener,noreferrer");
             }}
           >
             <ExternalLink size={12} />
@@ -326,7 +326,7 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
             onClick={() => {
               const target = contextMenu.doc;
               onClose();
-              window.open(`/w/${target.docNumber}`, "_blank", "noopener,noreferrer");
+              window.open(`/page/${target.docNumber}`, "_blank", "noopener,noreferrer");
             }}
           >
             <ExternalLink size={12} />
@@ -337,7 +337,7 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
             onClick={() => {
               const target = contextMenu.doc;
               onClose();
-              const url = `${window.location.origin}/w/${target.docNumber}`;
+              const url = `${window.location.origin}/page/${target.docNumber}`;
               void copyTextWithFallback(url);
             }}
           >

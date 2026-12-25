@@ -320,7 +320,7 @@ async function main() {
       try {
         const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
         const page = await ctx.newPage();
-        await page.goto(`${baseB}/w/${sharedDoc.meta.docNumber}`, { waitUntil: "networkidle" });
+        await page.goto(`${baseB}/page/${sharedDoc.meta.docNumber}`, { waitUntil: "networkidle" });
         await page.fill("#folio-login-user", "u01");
         await page.fill("#folio-login-pwd", "pass_u01_2026");
         await page.click('button[type="submit"]');

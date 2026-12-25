@@ -247,3 +247,19 @@ test("isSameDocContent and shouldDiscardLocalDraft normalize Tiptap/Yjs default 
   );
   assert.equal(extractDocPreviewSnippet(editedDoc, 8), "真正离线编辑过的…");
 });
+
+test("WorkspaceStore rejects reserved system usernames such as mcp, oauth, space, page, admin", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "folio-unit-reserved-"));
+  try {
+    const store = new WorkspaceStore(tmpDir);
+    await store.init();
+    for (const name of ["mcp", "oauth", "space", "page", "admin", "public"]) {
+      await assert.rejects(
+        () => store.createUser({ username: name, displayName: `Test ${name}` }),
+        /系统保留路径/
+      );
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
