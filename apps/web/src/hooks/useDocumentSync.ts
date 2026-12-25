@@ -1,31 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DocumentRecord, ProseMirrorNode, UserProfile } from "@folio/shared";
+import {
+  isEffectivelyEmptyDoc,
+  isSameDocContent,
+  shouldDiscardLocalDraft,
+  type DocumentRecord,
+  type ProseMirrorNode,
+  type UserProfile
+} from "@folio/shared";
 import { fetchTree, RevisionConflictApiError, saveDoc } from "../api";
 import { setCachedDoc } from "../utils/docCache";
 import { loadLocalDraft, removeLocalDraft, saveLocalDraft, type LocalDocDraft } from "../draftStore";
 import type { FolioEditorHandle } from "../components/FolioEditor";
 import type { SaveStatusKind } from "../components/TopBar";
 
-export function isEffectivelyEmptyDoc(node: ProseMirrorNode | null | undefined): boolean {
-  if (!node || !Array.isArray(node.content) || node.content.length === 0) {
-    return true;
-  }
-  for (const child of node.content) {
-    if (child.type !== "paragraph") {
-      return false;
-    }
-    if (Array.isArray(child.content) && child.content.length > 0) {
-      const hasTextOrInline = child.content.some(
-        (inline) =>
-          inline.type !== "text" || (typeof inline.text === "string" && inline.text.trim().length > 0)
-      );
-      if (hasTextOrInline) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
+export { isEffectivelyEmptyDoc, isSameDocContent, shouldDiscardLocalDraft };
 
 interface UseDocumentSyncParams {
   activeDocIdRef: React.MutableRefObject<string | null>;
@@ -72,8 +60,12 @@ export function useDocumentSync(params: UseDocumentSyncParams) {
   const [saveFlash, setSaveFlash] = useState(false);
 
   const hasUnsavedChangesRef = useRef(false);
+  const hasLocalDraftWrittenRef = useRef(false);
+  const pendingTitleOnlyRef = useRef(false);
   const saveInFlightRef = useRef(false);
+  const saveInFlightPromiseRef = useRef<Promise<boolean> | null>(null);
   const saveQueuedRef = useRef(false);
+  const saveQueuedTitleOnlyRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
   const saveFlashTimerRef = useRef<number | null>(null);
 
@@ -93,6 +85,9 @@ export function useDocumentSync(params: UseDocumentSyncParams) {
       // 严禁把协同初始化阶段短暂产生的空白编辑器状态写入草稿，覆盖已有正文
       if (isEffectivelyEmptyDoc(content) && !isEffectivelyEmptyDoc(latestContentRef.current)) {
         return;
+      }
+      if (!synced) {
+        hasLocalDraftWrittenRef.current = true;
       }
       const uid = activeUserRef.current?.id;
       void saveLocalDraft(
@@ -146,75 +141,90 @@ export function useDocumentSync(params: UseDocumentSyncParams) {
       }
       if (saveInFlightRef.current) {
         saveQueuedRef.current = true;
-        return false;
+        saveQueuedTitleOnlyRef.current = Boolean(options?.titleOnly) && saveQueuedTitleOnlyRef.current;
+        return saveInFlightPromiseRef.current ?? false;
       }
       saveInFlightRef.current = true;
+      saveQueuedTitleOnlyRef.current = true;
       setSaveState("saving");
       const prevSavedTitle = activeDocIdRef.current === docId ? activeDocTitleRef.current : "";
       const sendingCollabTitleOnly =
         Boolean(options?.titleOnly) ||
         (collabActiveSyncedRef.current && !options?.force && !options?.snapshotMessage);
-      try {
-        const updated = await saveDoc(docId, {
-          title: snapshotTitle,
-          content: sendingCollabTitleOnly ? undefined : snapshotContent,
-          authorName: snapshotAuthor,
-          snapshotMessage: options?.snapshotMessage,
-          baseRevision: sendingCollabTitleOnly ? undefined : snapshotRevision,
-          force: options?.force
-        });
-        setCachedDoc(updated);
-        if (activeDocIdRef.current === docId) {
-          activeDocTitleRef.current = updated.meta.title;
-          activeDocRevisionRef.current = updated.meta.revision ?? activeDocRevisionRef.current + 1;
-          setActiveDoc((prev) =>
-            prev ? { ...prev, meta: updated.meta, markdown: updated.markdown } : updated
-          );
-        }
-        if (prevSavedTitle !== updated.meta.title) {
-          const items = await fetchTree(activeUserIdRef.current);
-          setTreeItems(items);
-        }
-        hasUnsavedChangesRef.current = false;
-        setConflictState(null);
-        setRecoverableDraft(null);
-        void removeLocalDraft(docId, snapshotUserId);
-        setSaveState("saved");
-        setLastSavedAt(
-          new Date(updated.meta.updatedAt).toLocaleTimeString("zh-CN", {
-            hour: "2-digit",
-            minute: "2-digit"
-          })
-        );
-        setHistoryRefreshKey((prev) => prev + 1);
-        setErrorMessage(null);
-        return true;
-      } catch (error) {
-        hasUnsavedChangesRef.current = true;
-        persistDraftLocally(docId, snapshotContent, false);
-        if (error instanceof RevisionConflictApiError) {
-          setSaveState("conflict");
-          setConflictState({
-            docId,
-            baseRevision: error.baseRevision,
-            currentRevision: error.currentRevision,
-            latest: error.latest
+
+      const runPromise = (async (): Promise<boolean> => {
+        try {
+          const updated = await saveDoc(docId, {
+            title: snapshotTitle,
+            content: sendingCollabTitleOnly ? undefined : snapshotContent,
+            authorName: snapshotAuthor,
+            snapshotMessage: options?.snapshotMessage,
+            baseRevision: sendingCollabTitleOnly ? undefined : snapshotRevision,
+            force: options?.force
           });
-          setErrorMessage(error.message);
-          return false;
-        }
-        setSaveState(navigator.onLine ? "error" : "offline-draft");
-        setErrorMessage(error instanceof Error ? error.message : "保存失败");
-        return false;
-      } finally {
-        saveInFlightRef.current = false;
-        if (saveQueuedRef.current) {
-          saveQueuedRef.current = false;
+          setCachedDoc(updated);
           if (activeDocIdRef.current === docId) {
-            void flushSave(docId);
+            activeDocTitleRef.current = updated.meta.title;
+            activeDocRevisionRef.current = updated.meta.revision ?? activeDocRevisionRef.current + 1;
+            setActiveDoc((prev) =>
+              prev ? { ...prev, meta: updated.meta, markdown: updated.markdown } : updated
+            );
+          }
+          if (prevSavedTitle !== updated.meta.title) {
+            const items = await fetchTree(activeUserIdRef.current);
+            setTreeItems(items);
+          }
+          if (!saveQueuedRef.current && saveTimerRef.current === null) {
+            hasUnsavedChangesRef.current = false;
+            pendingTitleOnlyRef.current = false;
+          }
+          hasLocalDraftWrittenRef.current = false;
+          setConflictState(null);
+          setRecoverableDraft(null);
+          void removeLocalDraft(docId, snapshotUserId);
+          setSaveState("saved");
+          setLastSavedAt(
+            new Date(updated.meta.updatedAt).toLocaleTimeString("zh-CN", {
+              hour: "2-digit",
+              minute: "2-digit"
+            })
+          );
+          setHistoryRefreshKey((prev) => prev + 1);
+          setErrorMessage(null);
+          return true;
+        } catch (error) {
+          hasUnsavedChangesRef.current = true;
+          persistDraftLocally(docId, snapshotContent, false);
+          if (error instanceof RevisionConflictApiError) {
+            setSaveState("conflict");
+            setConflictState({
+              docId,
+              baseRevision: error.baseRevision,
+              currentRevision: error.currentRevision,
+              latest: error.latest
+            });
+            setErrorMessage(error.message);
+            return false;
+          }
+          setSaveState(navigator.onLine ? "error" : "offline-draft");
+          setErrorMessage(error instanceof Error ? error.message : "保存失败");
+          return false;
+        } finally {
+          saveInFlightRef.current = false;
+          saveInFlightPromiseRef.current = null;
+          if (saveQueuedRef.current) {
+            const queuedTitleOnly = saveQueuedTitleOnlyRef.current;
+            saveQueuedRef.current = false;
+            saveQueuedTitleOnlyRef.current = true;
+            if (activeDocIdRef.current === docId) {
+              void flushSave(docId, { titleOnly: queuedTitleOnly });
+            }
           }
         }
-      }
+      })();
+
+      saveInFlightPromiseRef.current = runPromise;
+      return runPromise;
     },
     [
       activeDocIdRef,
@@ -236,11 +246,21 @@ export function useDocumentSync(params: UseDocumentSyncParams) {
 
   const scheduleSave = useCallback(
     (docId: string, options?: { titleOnly?: boolean; localOnly?: boolean }) => {
+      const hadPendingTimer = saveTimerRef.current !== null;
       hasUnsavedChangesRef.current = true;
-      if (latestContentRef.current) {
-        persistDraftLocally(docId, latestContentRef.current, false);
+      if (options?.titleOnly) {
+        if (!hadPendingTimer && !saveInFlightRef.current) {
+          pendingTitleOnlyRef.current = true;
+        }
+      } else {
+        pendingTitleOnlyRef.current = false;
       }
+
+      // 仅在真正离线或协同尚未建连（localOnly）时写入本机草稿；正常在线防抖不提前写假草稿
       if (!navigator.onLine || options?.localOnly) {
+        if (latestContentRef.current) {
+          persistDraftLocally(docId, latestContentRef.current, false);
+        }
         setSaveState(!navigator.onLine ? "offline-draft" : "local-draft");
         return;
       }
@@ -250,7 +270,9 @@ export function useDocumentSync(params: UseDocumentSyncParams) {
       setSaveState("saving");
       saveTimerRef.current = window.setTimeout(() => {
         saveTimerRef.current = null;
-        void flushSave(docId, { titleOnly: options?.titleOnly });
+        const titleOnly = pendingTitleOnlyRef.current;
+        pendingTitleOnlyRef.current = false;
+        void flushSave(docId, { titleOnly });
       }, 700);
     },
     [flushSave, latestContentRef, persistDraftLocally]
@@ -260,7 +282,14 @@ export function useDocumentSync(params: UseDocumentSyncParams) {
     if (saveTimerRef.current !== null && activeDocIdRef.current) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
-      await flushSave(activeDocIdRef.current);
+      const titleOnly = pendingTitleOnlyRef.current;
+      pendingTitleOnlyRef.current = false;
+      await flushSave(activeDocIdRef.current, { titleOnly });
+    }
+    let guard = 0;
+    while (saveInFlightPromiseRef.current && guard < 3) {
+      guard += 1;
+      await saveInFlightPromiseRef.current;
     }
   }, [activeDocIdRef, flushSave]);
 
@@ -268,21 +297,16 @@ export function useDocumentSync(params: UseDocumentSyncParams) {
     const uid = activeUserRef.current?.id;
     const draft = await loadLocalDraft(record.meta.id, uid);
     if (draft && !draft.synced) {
-      // 如果草稿是空白壳但服务器文档有实质内容，直接清理脏草稿，绝不误弹恢复导致内容清空
-      if (isEffectivelyEmptyDoc(draft.content) && !isEffectivelyEmptyDoc(record.content)) {
+      if (shouldDiscardLocalDraft(draft, { title: record.meta.title, content: record.content })) {
         void removeLocalDraft(record.meta.id, uid);
-        return;
-      }
-      const sameContent =
-        draft.title === record.meta.title &&
-        JSON.stringify(draft.content) === JSON.stringify(record.content);
-      if (sameContent) {
-        void removeLocalDraft(record.meta.id, uid);
+        hasLocalDraftWrittenRef.current = false;
+        setRecoverableDraft(null);
       } else {
         setRecoverableDraft(draft);
       }
     } else if (draft) {
       void removeLocalDraft(record.meta.id, uid);
+      hasLocalDraftWrittenRef.current = false;
     }
   }, [activeUserRef]);
 
@@ -297,20 +321,43 @@ export function useDocumentSync(params: UseDocumentSyncParams) {
           window.clearTimeout(saveTimerRef.current);
           saveTimerRef.current = null;
         }
-        void flushSave(activeDocIdRef.current);
+        const titleOnly = pendingTitleOnlyRef.current;
+        pendingTitleOnlyRef.current = false;
+        void flushSave(activeDocIdRef.current, { titleOnly });
       }
     };
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       if ((saveTimerRef.current !== null || hasUnsavedChangesRef.current) && activeDocIdRef.current) {
+        const docId = activeDocIdRef.current;
         if (saveTimerRef.current !== null) {
           window.clearTimeout(saveTimerRef.current);
           saveTimerRef.current = null;
         }
+        if (navigator.onLine && collabActiveSyncedRef.current) {
+          // 协同已连通时正文已由 WebSocket 实时同步：仅对未落盘的标题改动发 keepalive 轻量请求，不往 IndexedDB 写假草稿
+          const titleChanged =
+            pendingTitleOnlyRef.current ||
+            latestTitleRef.current !== activeDocTitleRef.current;
+          pendingTitleOnlyRef.current = false;
+          if (titleChanged) {
+            void fetch(`/api/docs/${encodeURIComponent(docId)}`, {
+              method: "PUT",
+              credentials: "include",
+              keepalive: true,
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                title: latestTitleRef.current,
+                authorName: activeUserRef.current.displayName
+              })
+            });
+          }
+          return;
+        }
         const freshJson = editorHandleRef.current?.getLatestJSON() ?? latestContentRef.current;
         if (freshJson) {
-          persistDraftLocally(activeDocIdRef.current, freshJson, false);
-          if (navigator.onLine && !collabActiveSyncedRef.current) {
-            void fetch(`/api/docs/${encodeURIComponent(activeDocIdRef.current)}`, {
+          persistDraftLocally(docId, freshJson, false);
+          if (navigator.onLine) {
+            void fetch(`/api/docs/${encodeURIComponent(docId)}`, {
               method: "PUT",
               credentials: "include",
               keepalive: true,
@@ -337,6 +384,7 @@ export function useDocumentSync(params: UseDocumentSyncParams) {
   }, [
     activeDocIdRef,
     activeDocRevisionRef,
+    activeDocTitleRef,
     activeUserRef,
     collabActiveSyncedRef,
     editorHandleRef,
@@ -351,8 +399,16 @@ export function useDocumentSync(params: UseDocumentSyncParams) {
     [activeUserRef]
   );
   const removeScopedDraft = useCallback(
-    (docId: string) => removeLocalDraft(docId, activeUserRef.current?.id),
+    (docId: string) => {
+      hasLocalDraftWrittenRef.current = false;
+      return removeLocalDraft(docId, activeUserRef.current?.id);
+    },
     [activeUserRef]
+  );
+
+  const hasPendingSaveTimer = useCallback(
+    () => saveTimerRef.current !== null || saveInFlightRef.current,
+    []
   );
 
   return {
@@ -367,6 +423,8 @@ export function useDocumentSync(params: UseDocumentSyncParams) {
     saveFlash,
     triggerSaveFlash,
     hasUnsavedChangesRef,
+    hasLocalDraftWrittenRef,
+    hasPendingSaveTimer,
     flushSave,
     scheduleSave,
     clearPendingSaveTimerAndFlush,

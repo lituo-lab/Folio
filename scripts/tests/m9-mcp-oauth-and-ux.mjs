@@ -555,6 +555,280 @@ async function main() {
     );
     console.log("M9-6. Smooth doc switch (zero blank flash), layout iron rules & edit mode OK");
 
+    // M9-7: New doc -> immediate title + body typing -> switch away & back and fast reload (<700ms) -> zero recovery banner & full sync
+    const fastCreateResult = await chrome.cdp.eval(`(async () => {
+      const addBtn = document.querySelector('button[data-tip="新建文档"], button[aria-label="新建文档"]');
+      if (!addBtn) return { error: "no-create-btn" };
+      addBtn.click();
+      await new Promise((r) => setTimeout(r, 80));
+      const createItem = Array.from(document.querySelectorAll(".sidebar-context-menu button"))
+        .find((b) => b.textContent.trim() === "新建文档");
+      if (!createItem) return { error: "no-create-menu-item" };
+      createItem.click();
+      let titleInput = null;
+      for (let i = 0; i < 40; i += 1) {
+        const el = document.querySelector(".doc-title-input");
+        if (el && el.value === "未命名文档") {
+          titleInput = el;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      if (!titleInput) return { error: "no-new-doc-input" };
+      // Immediately change title & focus body within initial handshake / debounce window
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(titleInput, "极速新建不误弹草稿");
+      titleInput.dispatchEvent(new Event("input", { bubbles: true }));
+      const pm = document.querySelector(".ProseMirror");
+      const p = pm?.querySelector("p") || pm;
+      pm?.focus();
+      if (p) {
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        range.collapse(false);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      return { ok: true };
+    })()`);
+    assert(!fastCreateResult?.error && fastCreateResult?.ok, `new doc creation failed: ${JSON.stringify(fastCreateResult)}`);
+    await chrome.cdp.send("Input.insertText", { text: "FAST_NEW_DOC_BODY_SYNC_OK" });
+    await sleep(260);
+    const fastSwitchBackResult = await chrome.cdp.eval(`(async () => {
+      const typedNow = document.querySelector(".ProseMirror")?.textContent || "";
+      if (!typedNow.includes("FAST_NEW_DOC_BODY_SYNC_OK")) {
+        return { error: "insert-text-did-not-land", typedNow };
+      }
+      // Switch away to Sidebar Item 18 within < 700ms debounce window
+      const otherRow = Array.from(document.querySelectorAll(".tree-scroll .tree-row"))
+        .find((el) => el.textContent.includes("Sidebar Item 18"));
+      otherRow?.click();
+      for (let i = 0; i < 40; i += 1) {
+        const t = document.querySelector(".doc-title-input")?.value || document.querySelector(".doc-title-readonly")?.textContent || "";
+        if (t.includes("Sidebar Item 18")) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await new Promise((r) => setTimeout(r, 200));
+      const newRow = Array.from(document.querySelectorAll(".tree-scroll .tree-row"))
+        .find((el) => el.textContent.includes("极速新建不误弹草稿"));
+      if (!newRow) return { error: "new-doc-title-not-in-tree" };
+      newRow.click();
+      for (let i = 0; i < 40; i += 1) {
+        const t = document.querySelector(".doc-title-input")?.value || "";
+        if (t.includes("极速新建不误弹草稿")) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await new Promise((r) => setTimeout(r, 350));
+      return {
+        url: window.location.href,
+        title: document.querySelector(".doc-title-input")?.value || "",
+        body: document.querySelector(".ProseMirror")?.textContent || "",
+        hasBanner: Boolean(document.querySelector(".recovery-banner"))
+      };
+    })()`);
+    assert(
+      !fastSwitchBackResult.error &&
+      fastSwitchBackResult.title === "极速新建不误弹草稿" &&
+      fastSwitchBackResult.body.includes("FAST_NEW_DOC_BODY_SYNC_OK") &&
+      !fastSwitchBackResult.hasBanner,
+      `fast new-doc switch failed or showed spurious draft banner: ${JSON.stringify(fastSwitchBackResult)}`
+    );
+
+    // Edit title again & reload within 250ms (< 700ms debounce) to verify beforeunload keepalive + zero draft banner
+    await chrome.cdp.eval(`(async () => {
+      window.__m9BeforeReload = true;
+      const titleInput = document.querySelector(".doc-title-input");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(titleInput, "极速刷新标题也落盘");
+      titleInput.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 220));
+    })()`);
+    await chrome.cdp.send("Page.reload", { ignoreCache: false });
+    for (let i = 0; i < 60; i += 1) {
+      await sleep(80);
+      try {
+        const ready = await chrome.cdp.eval(`!window.__m9BeforeReload && Boolean(document.querySelector(".doc-title-input"))`);
+        if (ready) break;
+      } catch {
+        // Ignore transient CDP error while page is reloading
+      }
+    }
+    await sleep(700);
+    const afterFastReload = await chrome.cdp.eval(`(() => {
+      const titleEl = document.querySelector(".doc-title-input");
+      const title = titleEl && "value" in titleEl ? titleEl.value : (titleEl?.textContent || "").trim();
+      return {
+        title,
+        body: document.querySelector(".ProseMirror")?.textContent || "",
+        hasBanner: Boolean(document.querySelector(".recovery-banner"))
+      };
+    })()`);
+    assert(
+      afterFastReload.title === "极速刷新标题也落盘" &&
+      afterFastReload.body.includes("FAST_NEW_DOC_BODY_SYNC_OK") &&
+      !afterFastReload.hasBanner,
+      `fast reload lost title/body or showed spurious draft banner: ${JSON.stringify(afterFastReload)}`
+    );
+    console.log("M9-7. New doc immediate edit + fast switch/reload (<700ms) zero spurious draft banner OK");
+
+    // Ensure edit mode is active before M9-8 offline edit test
+    await chrome.cdp.eval(`(async () => {
+      const editBtn = Array.from(document.querySelectorAll(".mode-switch-btn")).find((b) => b.textContent.trim() === "编辑");
+      if (editBtn && !editBtn.classList.contains("active")) {
+        editBtn.click();
+        await new Promise((r) => setTimeout(r, 350));
+      }
+    })()`);
+
+    // M9-8: Real offline edit -> tab leaves while offline (beforeunload protects) -> come back online & reopen -> recovery banner appears with summary -> click "恢复并同步" -> content persists
+    const docUrlBeforeOffline = await chrome.cdp.eval(`window.location.href`);
+    let sawBeforeUnloadDialog = false;
+    let blockOfflineRequests = true;
+    const onOfflineCdpMsg = (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.method === "Page.javascriptDialogOpening") {
+        sawBeforeUnloadDialog = true;
+        void chrome.cdp.send("Page.handleJavaScriptDialog", { accept: true });
+      } else if (msg.method === "Fetch.requestPaused" && msg.params?.requestId) {
+        if (blockOfflineRequests) {
+          void chrome.cdp.send("Fetch.failRequest", {
+            requestId: msg.params.requestId,
+            errorReason: "InternetDisconnected"
+          }).catch(() => {});
+        } else {
+          void chrome.cdp.send("Fetch.continueRequest", {
+            requestId: msg.params.requestId
+          }).catch(() => {});
+        }
+      }
+    };
+    chrome.cdp.ws.addEventListener("message", onOfflineCdpMsg);
+    await chrome.cdp.send("Fetch.enable", {
+      patterns: [{ urlPattern: `${baseUrl}/*` }]
+    });
+    await chrome.cdp.send("Network.emulateNetworkConditions", {
+      offline: true,
+      latency: 0,
+      downloadThroughput: 0,
+      uploadThroughput: 0
+    });
+    await chrome.cdp.eval(`window.dispatchEvent(new Event("offline"))`);
+    await sleep(350);
+    await chrome.cdp.eval(`(async () => {
+      const titleInput = document.querySelector(".doc-title-input");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(titleInput, "离线编辑防丢标题");
+      titleInput.dispatchEvent(new Event("input", { bubbles: true }));
+      const pm = document.querySelector(".ProseMirror");
+      const p = pm?.querySelector("p") || pm;
+      pm?.focus();
+      if (p) {
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        range.collapse(false);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    })()`);
+    await chrome.cdp.send("Input.insertText", { text: " OFFLINE_PROTECTED_DRAFT_PAYLOAD" });
+    await sleep(450);
+    const beforeLeave = await chrome.cdp.eval(`(async () => {
+      const idbDump = await new Promise((resolve) => {
+        const req = indexedDB.open("folio_local_drafts", 1);
+        req.onsuccess = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("drafts")) return resolve([]);
+          const tx = db.transaction("drafts", "readonly");
+          const all = tx.objectStore("drafts").getAll();
+          all.onsuccess = () => { db.close(); resolve(all.result); };
+          all.onerror = () => { db.close(); resolve(["err"]); };
+        };
+        req.onerror = () => resolve(["open-err"]);
+      });
+      return {
+        onLine: navigator.onLine,
+        offlineBanner: Boolean(document.querySelector(".offline-banner")),
+        pill: document.querySelector(".save-status-pill")?.textContent || "",
+        idbCount: idbDump.length,
+        idbTitles: idbDump.map((d) => d.title)
+      };
+    })()`);
+    assert(
+      beforeLeave.offlineBanner &&
+      beforeLeave.pill.includes("离线草稿") &&
+      beforeLeave.idbCount >= 1 &&
+      beforeLeave.idbTitles.includes("离线编辑防丢标题"),
+      `offline draft was not persisted before leave: ${JSON.stringify(beforeLeave)}`
+    );
+    // Auto-accept beforeunload guard while leaving offline (mirrors user closing offline tab)
+    await chrome.cdp.send("Page.navigate", { url: "about:blank" });
+    await sleep(350);
+    assert(sawBeforeUnloadDialog, "expected beforeunload guard dialog when leaving page with offline unsaved draft");
+
+    // Reconnect network and reopen the document
+    blockOfflineRequests = false;
+    chrome.cdp.ws.removeEventListener("message", onOfflineCdpMsg);
+    await chrome.cdp.send("Fetch.disable");
+    await chrome.cdp.send("Network.emulateNetworkConditions", {
+      offline: false,
+      latency: 0,
+      downloadThroughput: -1,
+      uploadThroughput: -1
+    });
+    await sleep(200);
+    await chrome.cdp.send("Page.navigate", { url: docUrlBeforeOffline });
+    await waitForSelector(chrome.cdp, ".recovery-banner", 8000);
+    const bannerInfo = await chrome.cdp.eval(`(async () => {
+      const banner = document.querySelector(".recovery-banner");
+      const text = banner?.textContent || "";
+      const recoverBtn = Array.from(banner.querySelectorAll("button"))
+        .find((b) => b.textContent.includes("恢复并同步"));
+      recoverBtn?.click();
+      for (let i = 0; i < 40; i += 1) {
+        if (!document.querySelector(".recovery-banner") &&
+            (document.querySelector(".ProseMirror")?.textContent || "").includes("OFFLINE_PROTECTED_DRAFT_PAYLOAD")) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      await new Promise((r) => setTimeout(r, 300));
+      return {
+        bannerText: text,
+        hasBannerAfter: Boolean(document.querySelector(".recovery-banner")),
+        titleAfter: (() => {
+          const el = document.querySelector(".doc-title-input");
+          return el && "value" in el ? el.value : (el?.textContent || "").trim();
+        })(),
+        bodyAfter: document.querySelector(".ProseMirror")?.textContent || ""
+      };
+    })()`);
+    assert(
+      bannerInfo.bannerText.includes("离线编辑防丢标题") &&
+      !bannerInfo.hasBannerAfter &&
+      bannerInfo.titleAfter === "离线编辑防丢标题" &&
+      bannerInfo.bodyAfter.includes("OFFLINE_PROTECTED_DRAFT_PAYLOAD"),
+      `offline draft recovery failed: ${JSON.stringify(bannerInfo)}`
+    );
+    // Final reload confirms recovered content is persisted on server with zero banner
+    await chrome.cdp.send("Page.reload", { ignoreCache: false });
+    await sleep(300);
+    await waitForSelector(chrome.cdp, ".doc-title-input");
+    await sleep(500);
+    const afterRecoverReload = await chrome.cdp.eval(`(() => {
+      const el = document.querySelector(".doc-title-input");
+      return {
+        title: el && "value" in el ? el.value : (el?.textContent || "").trim(),
+        body: document.querySelector(".ProseMirror")?.textContent || "",
+        hasBanner: Boolean(document.querySelector(".recovery-banner"))
+      };
+    })()`);
+    assert(
+      afterRecoverReload.title === "离线编辑防丢标题" &&
+      afterRecoverReload.body.includes("OFFLINE_PROTECTED_DRAFT_PAYLOAD") &&
+      !afterRecoverReload.hasBanner,
+      `recovered offline content did not persist cleanly: ${JSON.stringify(afterRecoverReload)}`
+    );
+    console.log("M9-8. Real offline draft banner + recovery sync persistence OK");
+
     console.log("\nALL M9 REMOTE MCP, OAUTH & UX GATES PASSED.");
   } finally {
     try { chrome?.cdp.close(); } catch {}

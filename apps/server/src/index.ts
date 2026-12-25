@@ -319,6 +319,7 @@ app.get<{ Params: { id: string } }>("/api/docs/:id", async (request, reply) => {
         }
       });
     }
+    await collabHub.flushRoom(resolvedId);
     const doc = await store.getDocument(resolvedId);
     if (!doc) {
       return reply.code(404).send({ error: "Document not found" });
@@ -545,7 +546,7 @@ app.put<{
     const auth = await authorizeDoc(request, reply, request.params.id, "editor");
     if (!auth) return;
     const activeCollab = collabHub.hasActiveRoom(auth.docId);
-    if (activeCollab && request.body?.snapshotMessage) {
+    if (activeCollab && !request.body?.force) {
       await collabHub.flushRoom(auth.docId);
     }
     const prevMeta = await store.readRawMeta(auth.docId);
@@ -581,6 +582,8 @@ app.put<{
     });
     if (changed && request.body?.content && (!activeCollab || request.body?.force)) {
       await collabHub.invalidateRoom(auth.docId);
+    } else if (updated.meta.title !== prevMeta?.title) {
+      collabHub.syncRoomTitle(auth.docId, updated.meta.title);
     }
     const commitMsg = request.body?.snapshotMessage?.trim()
       ? `snapshot(#${updated.meta.docNumber}): ${request.body.snapshotMessage.trim()}`

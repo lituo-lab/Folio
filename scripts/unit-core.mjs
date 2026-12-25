@@ -12,7 +12,12 @@ const PROJECT_DIR = path.resolve(__dirname, "..");
 const { AuthDatabase } = await import(path.join(PROJECT_DIR, "apps/server/dist/authDb.js"));
 const { McpOAuthStore } = await import(path.join(PROJECT_DIR, "apps/server/dist/mcp/oauthStore.js"));
 const { WorkspaceStore } = await import(path.join(PROJECT_DIR, "apps/server/dist/workspaceStore.js"));
-const { serializeDocToMarkdown } = await import(path.join(PROJECT_DIR, "packages/shared/dist/index.js"));
+const {
+  extractDocPreviewSnippet,
+  isSameDocContent,
+  serializeDocToMarkdown,
+  shouldDiscardLocalDraft
+} = await import(path.join(PROJECT_DIR, "packages/shared/dist/index.js"));
 
 test("AuthDatabase hashes session tokens at rest and prunes expired sessions", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "folio-unit-auth-"));
@@ -155,4 +160,90 @@ test("McpOAuthStore shares AuthDatabase, isolates pending quota, and enforces at
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("isSameDocContent and shouldDiscardLocalDraft normalize Tiptap/Yjs default attrs cleanly", () => {
+  const tiptapDoc = {
+    type: "doc",
+    content: [
+      {
+        type: "paragraph",
+        attrs: { textAlign: null, indent: 0 },
+        content: [
+          {
+            type: "text",
+            text: "Hello",
+            marks: [{ type: "bold" }, { type: "italic" }]
+          }
+        ]
+      },
+      {
+        type: "orderedList",
+        attrs: { start: 1 },
+        content: [
+          {
+            type: "listItem",
+            content: [{ type: "paragraph", attrs: { textAlign: "left" }, content: [] }]
+          }
+        ]
+      }
+    ]
+  };
+  const yjsServerDoc = {
+    type: "doc",
+    content: [
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            text: "Hello",
+            marks: [{ type: "italic" }, { type: "bold" }]
+          }
+        ]
+      },
+      {
+        type: "orderedList",
+        content: [
+          {
+            type: "listItem",
+            content: [{ type: "paragraph" }]
+          }
+        ]
+      }
+    ]
+  };
+  assert.equal(isSameDocContent(tiptapDoc, yjsServerDoc), true);
+  assert.equal(
+    shouldDiscardLocalDraft(
+      { title: "测试文档", content: tiptapDoc },
+      { title: "测试文档", content: yjsServerDoc }
+    ),
+    true
+  );
+
+  // Default untitled empty draft must be discarded silently
+  const emptyDoc = { type: "doc", content: [{ type: "paragraph", attrs: { textAlign: null } }] };
+  assert.equal(
+    shouldDiscardLocalDraft(
+      { title: "未命名文档", content: emptyDoc },
+      { title: "已改名的新文档", content: emptyDoc }
+    ),
+    true
+  );
+
+  // Real body difference must NOT be discarded
+  const editedDoc = {
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text: "真正离线编辑过的正文内容" }] }]
+  };
+  assert.equal(isSameDocContent(editedDoc, yjsServerDoc), false);
+  assert.equal(
+    shouldDiscardLocalDraft(
+      { title: "测试文档", content: editedDoc },
+      { title: "测试文档", content: yjsServerDoc }
+    ),
+    false
+  );
+  assert.equal(extractDocPreviewSnippet(editedDoc, 8), "真正离线编辑过的…");
 });

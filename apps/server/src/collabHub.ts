@@ -145,14 +145,20 @@ export class CollabHub {
           // Start fresh if snapshot is unreadable
         }
       }
-      if (!loadedFromSnapshot && this.loadInitialDocument) {
+      if (this.loadInitialDocument) {
         try {
           const initial = await this.loadInitialDocument(docId);
           if (initial) {
-            populateYXmlFragmentFromProseMirror(ydoc, initial.content, "default");
-            if (initial.title.trim()) {
+            if (!loadedFromSnapshot) {
+              populateYXmlFragmentFromProseMirror(ydoc, initial.content, "default");
+            }
+            if (initial.title.trim() && ydoc.getMap<string>("meta").get("title") !== initial.title) {
               ydoc.transact(() => {
                 ydoc.getMap<string>("meta").set("title", initial.title);
+                ydoc.getMap<string>("meta").set("seeded", "1");
+              }, "server-seed");
+            } else if (!loadedFromSnapshot && initial.title.trim()) {
+              ydoc.transact(() => {
                 ydoc.getMap<string>("meta").set("seeded", "1");
               }, "server-seed");
             }
@@ -211,7 +217,7 @@ export class CollabHub {
         if (origin === "server-seed" || origin === "server-load") {
           return;
         }
-        if (origin === "comments-notify") {
+        if (origin === "comments-notify" || origin === "server-title-sync") {
           const encoder = encoding.createEncoder();
           encoding.writeVarUint(encoder, MSG_SYNC);
           syncProtocol.writeUpdate(encoder, update);
@@ -344,6 +350,16 @@ export class CollabHub {
     });
     room.persistChain = run.catch(() => {});
     return run;
+  }
+
+  syncRoomTitle(docId: string, title: string): void {
+    const room = this.rooms.get(docId);
+    if (!room || room.destroyed || !title.trim()) return;
+    const metaMap = room.ydoc.getMap<string>("meta");
+    if (metaMap.get("title") === title) return;
+    room.ydoc.transact(() => {
+      metaMap.set("title", title);
+    }, "server-title-sync");
   }
 
   async flushRoom(docId: string): Promise<void> {

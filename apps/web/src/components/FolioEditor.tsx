@@ -131,6 +131,8 @@ interface FolioEditorProps {
     connected: boolean;
     synced: boolean;
     peers: Array<{ clientId: number; name: string; color: string; isSelf: boolean }>;
+    reason?: "init" | "status" | "initial-sync" | "reconnect-sync" | "awareness";
+    preSyncMerged?: boolean;
   }) => void;
   onCollabRevoked?: (code: number, reason: string) => void;
   onPreviewImage: (src: string, alt: string) => void;
@@ -464,7 +466,9 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
     const ydoc = new Y.Doc();
     const protocol = window.location.protocol === "https:" ? "wss" : "ws";
     const wsBaseUrl = `${protocol}://${window.location.host}/collab`;
-    const provider = new WebsocketProvider(wsBaseUrl, docId, ydoc, { connect: true });
+    const provider = new WebsocketProvider(wsBaseUrl, docId, ydoc, {
+      connect: typeof navigator === "undefined" ? true : navigator.onLine
+    });
     provider.awareness.setLocalStateField("user", {
       name: currentUserRef.current.name,
       color: currentUserRef.current.color
@@ -472,8 +476,18 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
     const handlePageHide = () => {
       provider.awareness.setLocalState(null);
     };
+    const handleOffline = () => {
+      provider.disconnect();
+    };
+    const handleOnline = () => {
+      if (!disposed) {
+        provider.connect();
+      }
+    };
     window.addEventListener("pagehide", handlePageHide);
     window.addEventListener("beforeunload", handlePageHide);
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
 
     const collectPeers = () => {
       const localClientId = ydoc.clientID;
@@ -492,10 +506,13 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
       peers.sort((a, b) => Number(b.isSelf) - Number(a.isSelf));
       return peers;
     };
-    const emitStatus = (connectedOverride?: boolean) => {
+    const emitStatus = (
+      connectedOverride?: boolean,
+      reason: "init" | "status" | "initial-sync" | "reconnect-sync" | "awareness" = "status"
+    ) => {
       const connected = connectedOverride ?? provider.wsconnected;
       const synced = connected && collabReadyRef.current && provider.synced;
-      onCollabStatusChangeRef.current?.({ connected, synced, peers: collectPeers() });
+      onCollabStatusChangeRef.current?.({ connected, synced, peers: collectPeers(), reason });
     };
     let promoted = false;
     let disposed = false;
@@ -538,7 +555,7 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
       if (!connected) {
         collabReadyRef.current = false;
       }
-      emitStatus(connected);
+      emitStatus(connected, "status");
     };
     const handleConnectionClose = (event: CloseEvent | null) => {
       if (!event) return;
@@ -555,7 +572,7 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
     const handleSynced = (synced: boolean) => {
       if (!synced) {
         collabReadyRef.current = false;
-        emitStatus(provider.wsconnected);
+        emitStatus(provider.wsconnected, "status");
         return;
       }
       if (!promoted) {
@@ -563,7 +580,7 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
         promoteCollab();
       } else {
         collabReadyRef.current = true;
-        emitStatus(provider.wsconnected);
+        emitStatus(provider.wsconnected, "reconnect-sync");
       }
     };
 
@@ -585,8 +602,8 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
     provider.on("status", handleStatus);
     provider.on("sync", handleSynced);
     provider.on("connection-close", handleConnectionClose);
-    provider.awareness.on("change", () => emitStatus());
-    emitStatus();
+    provider.awareness.on("change", () => emitStatus(undefined, "awareness"));
+    emitStatus(undefined, "init");
 
     return () => {
       disposed = true;
@@ -596,6 +613,8 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
       }
       window.removeEventListener("pagehide", handlePageHide);
       window.removeEventListener("beforeunload", handlePageHide);
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
       metaMap.unobserve(handleMetaObserve);
       provider.off("status", handleStatus);
       provider.off("sync", handleSynced);
@@ -893,10 +912,12 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
       const fragment = ydoc.getXmlFragment("default");
       const seedDoc = initialContentRef.current;
       const metaMap = ydoc.getMap<string>("meta");
+      let preSyncMerged = false;
       if (pendingPreSyncContentRef.current) {
         const preSyncContent = pendingPreSyncContentRef.current;
         pendingPreSyncContentRef.current = null;
         preSyncDirtyRef.current = false;
+        preSyncMerged = true;
         editor.commands.setContent(preSyncContent, false);
       } else if (fragment.length === 0 && metaMap.get("seeded") !== "1" && (seedDoc.content?.length ?? 0) > 0) {
         ydoc.transact(() => {
@@ -930,7 +951,9 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
       onCollabStatusChangeRef.current?.({
         connected: provider.wsconnected,
         synced: provider.wsconnected && provider.synced,
-        peers
+        peers,
+        reason: "initial-sync",
+        preSyncMerged
       });
       const { headings, footnotes: nextFootnotes } = extractDocMetadata(editor);
       onOutlineChangeRef.current(headings);

@@ -10,7 +10,10 @@ import {
 } from "lucide-react";
 import type { Editor } from "@tiptap/react";
 import {
+  extractDocPreviewSnippet,
+  isSameDocContent,
   serializeDocToMarkdown,
+  shouldDiscardLocalDraft,
   type CommentThread,
   type DocumentRecord,
   type DocumentRevisionDetail,
@@ -347,6 +350,8 @@ function FolioWorkspace() {
     saveFlash,
     triggerSaveFlash,
     hasUnsavedChangesRef,
+    hasLocalDraftWrittenRef,
+    hasPendingSaveTimer,
     flushSave,
     scheduleSave,
     clearPendingSaveTimerAndFlush,
@@ -618,7 +623,10 @@ function FolioWorkspace() {
         setConflictState(null);
         setRecoverableDraft(null);
         setDeniedInfo(null);
-        const applyRecord = async (record: DocumentRecord) => {
+        const applyRecord = async (
+          record: DocumentRecord,
+          applyOptions?: { deferDraftCheck?: boolean }
+        ) => {
           setCachedDoc(record);
           activeDocIdRef.current = record.meta.id;
           activeDocTitleRef.current = record.meta.title;
@@ -626,6 +634,7 @@ function FolioWorkspace() {
           latestTitleRef.current = record.meta.title;
           latestContentRef.current = record.content;
           hasUnsavedChangesRef.current = false;
+          hasLocalDraftWrittenRef.current = false;
           collabActiveSyncedRef.current = false;
           setActiveView("doc");
           setActiveDoc(record);
@@ -652,28 +661,35 @@ function FolioWorkspace() {
               window.history.replaceState(null, "", nextUrl);
             }
           }
-          await checkDraftAfterLoad(record);
+          if (!applyOptions?.deferDraftCheck) {
+            await checkDraftAfterLoad(record);
+          }
         };
 
         if (cachedRecord) {
-          await applyRecord(cachedRecord);
+          await applyRecord(cachedRecord, { deferDraftCheck: !options?.preloadedRecord });
           if (reqId !== loadRequestIdRef.current) return;
           setDocLoading(false);
           void recordMyRecent(cachedRecord.meta.id)
             .then(setRecentDocs)
             .catch((err) => console.warn("[Folio] recordMyRecent failed:", err));
-          // Revalidate cached doc in background when not explicitly preloaded this turn
+          // Revalidate cached doc in background when not explicitly preloaded this turn;
+          // wait for the authoritative server doc before checking local drafts to avoid false cache diffs.
           if (!options?.preloadedRecord) {
             void fetchDoc(docId)
-              .then((fresh) => {
+              .then(async (fresh) => {
                 setCachedDoc(fresh);
+                if (activeDocIdRef.current !== fresh.meta.id || reqId !== loadRequestIdRef.current) {
+                  return;
+                }
                 if (
-                  activeDocIdRef.current === fresh.meta.id &&
                   !hasUnsavedChangesRef.current &&
                   (fresh.meta.revision !== cachedRecord.meta.revision ||
                     fresh.meta.updatedAt !== cachedRecord.meta.updatedAt)
                 ) {
-                  void applyRecord(fresh);
+                  await applyRecord(fresh);
+                } else {
+                  await checkDraftAfterLoad(fresh);
                 }
               })
               .catch((err) => {
@@ -687,6 +703,11 @@ function FolioWorkspace() {
                     message: err.message,
                     denied: err.denied
                   });
+                } else if (
+                  activeDocIdRef.current === cachedRecord.meta.id &&
+                  reqId === loadRequestIdRef.current
+                ) {
+                  void checkDraftAfterLoad(cachedRecord);
                 }
               });
           }
@@ -1140,11 +1161,17 @@ function FolioWorkspace() {
       }
       setDocLoading(true);
     }
-    await clearPendingSaveTimerAndFlush();
-    if (requestId !== loadRequestIdRef.current) {
-      return;
+    try {
+      await clearPendingSaveTimerAndFlush();
+      if (requestId !== loadRequestIdRef.current) {
+        return;
+      }
+      await loadDocument(docId, { historyMode: "push", requestId });
+    } finally {
+      if (requestId === loadRequestIdRef.current) {
+        setDocLoading(false);
+      }
     }
-    await loadDocument(docId, { historyMode: "push", requestId });
   };
 
   const handleRequestCreateDoc = async (parentId: string | null) => {
@@ -1436,43 +1463,103 @@ function FolioWorkspace() {
       connected: boolean;
       synced: boolean;
       peers: Array<{ clientId: number; name: string; color: string; isSelf: boolean }>;
+      reason?: "init" | "status" | "initial-sync" | "reconnect-sync" | "awareness";
+      preSyncMerged?: boolean;
     }) => {
-      setCollabStatus(status);
+      setCollabStatus({
+        connected: status.connected,
+        synced: status.synced,
+        peers: status.peers
+      });
       collabActiveSyncedRef.current = status.connected && status.synced;
+
+      // 普通光标移动/心跳（awareness）仅更新在线协作者列表，绝不触发草稿比对或恢复弹窗
+      if (status.reason === "awareness") {
+        return;
+      }
+
       if (status.connected && status.synced) {
-        if (hasUnsavedChangesRef.current && activeDocIdRef.current) {
-          // 如果在断线/未同步期间产生过本地草稿，重连后主动检查是否需要恢复，避免静默丢稿
-          void loadLocalDraft(activeDocIdRef.current).then((draft) => {
-            if (!draft || draft.synced) return;
-            const live = editorHandleRef.current?.getLatestJSON();
-            if (isEffectivelyEmptyDoc(draft.content) && !isEffectivelyEmptyDoc(live)) {
+        if (status.reason === "initial-sync") {
+          // 首次握手同步完成：若握手前抢先输入已并入 Y.Doc，直接清理临时预同步草稿，不弹恢复弹窗
+          if ((status.preSyncMerged || hasLocalDraftWrittenRef.current) && activeDocIdRef.current) {
+            void removeLocalDraft(activeDocIdRef.current);
+            setRecoverableDraft(null);
+            if (!hasPendingSaveTimer()) {
               hasUnsavedChangesRef.current = false;
-              void removeLocalDraft(draft.docId);
-              setSaveState("saved");
-              return;
             }
-            if (live && JSON.stringify(live) !== JSON.stringify(draft.content)) {
+          }
+          if (!hasPendingSaveTimer()) {
+            setSaveState("saved");
+          }
+          setLastSavedAt(
+            new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
+          );
+          return;
+        }
+
+        if (status.reason === "reconnect-sync") {
+          if (hasLocalDraftWrittenRef.current && activeDocIdRef.current) {
+            // 仅在确实经历过断线且写入了本机草稿时，重连成功后校对是否需要恢复
+            const targetDocId = activeDocIdRef.current;
+            void loadLocalDraft(targetDocId).then((draft) => {
+              if (!draft || draft.synced || activeDocIdRef.current !== targetDocId) return;
+              const live = editorHandleRef.current?.getLatestJSON() ?? latestContentRef.current;
+              if (
+                live &&
+                shouldDiscardLocalDraft(draft, {
+                  title: latestTitleRef.current,
+                  content: live
+                })
+              ) {
+                hasUnsavedChangesRef.current = false;
+                void removeLocalDraft(draft.docId);
+                setRecoverableDraft(null);
+                setSaveState("saved");
+                return;
+              }
               setRecoverableDraft(draft);
-            } else {
-              hasUnsavedChangesRef.current = false;
-              void removeLocalDraft(draft.docId);
-              setSaveState("saved");
-            }
-          });
-        } else {
+            });
+          } else if (!hasPendingSaveTimer()) {
+            setSaveState("saved");
+          }
+          setLastSavedAt(
+            new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
+          );
+          return;
+        }
+
+        if (!hasPendingSaveTimer()) {
           setSaveState("saved");
         }
         setLastSavedAt(
           new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
         );
-      } else if (!status.connected && hasUnsavedChangesRef.current) {
+      } else if (!status.connected && (hasUnsavedChangesRef.current || hasLocalDraftWrittenRef.current)) {
         setSaveState(navigator.onLine ? "local-draft" : "offline-draft");
       }
     },
-    []
+    [
+      hasLocalDraftWrittenRef,
+      hasPendingSaveTimer,
+      hasUnsavedChangesRef,
+      loadLocalDraft,
+      removeLocalDraft,
+      setLastSavedAt,
+      setRecoverableDraft,
+      setSaveState
+    ]
   );
 
   const handleRemoteTitleChange = useCallback((nextTitle: string) => {
+    // 若本地刚修改了标题且仍在防抖/保存队列中，忽略协同首次同步回放的旧服务端标题，避免冲掉用户输入
+    if (
+      hasPendingSaveTimer() &&
+      nextTitle === activeDocTitleRef.current &&
+      latestTitleRef.current !== nextTitle
+    ) {
+      editorHandleRef.current?.setCollabTitle(latestTitleRef.current);
+      return;
+    }
     latestTitleRef.current = nextTitle;
     activeDocTitleRef.current = nextTitle;
     setTitleDraft(nextTitle);
@@ -1492,7 +1579,7 @@ function FolioWorkspace() {
         prev.map((item) => (item.id === targetDocId ? { ...item, title: nextTitle } : item))
       );
     }
-  }, []);
+  }, [hasPendingSaveTimer]);
 
   const handleRemoteCommentsUpdated = useCallback(() => {
     const targetDocId = activeDocIdRef.current;
@@ -1832,12 +1919,25 @@ function FolioWorkspace() {
             当前网络已断开：所有编辑均已暂存本机 IndexedDB 草稿，恢复网络后将自动同步
           </div>
         )}
-        {recoverableDraft && activeDoc && recoverableDraft.docId === activeDoc.meta.id && (
+        {recoverableDraft && activeDoc && recoverableDraft.docId === activeDoc.meta.id && (() => {
+          const savedTime = new Date(recoverableDraft.savedAt).toLocaleTimeString("zh-CN", {
+            hour12: false
+          });
+          const draftTitle = recoverableDraft.title.trim();
+          const serverTitle = activeDoc.meta.title.trim();
+          const details: string[] = [];
+          if (draftTitle && draftTitle !== serverTitle) {
+            details.push(`草稿标题「${draftTitle}」`);
+          }
+          if (!isSameDocContent(recoverableDraft.content, activeDoc.content)) {
+            const snippet = extractDocPreviewSnippet(recoverableDraft.content, 24);
+            details.push(snippet ? `正文「${snippet}」` : "含正文改动");
+          }
+          const detailSuffix = details.length > 0 ? `，${details.join("，")}` : "";
+          return (
           <div className="recovery-banner" role="alert">
             <span>
-              检测到本机未同步草稿（保存于{" "}
-              {new Date(recoverableDraft.savedAt).toLocaleTimeString("zh-CN", { hour12: false })}
-              ），是否恢复并同步到服务器？
+              检测到本机未同步草稿（保存于 {savedTime}{detailSuffix}），是否恢复并同步到服务器？
             </span>
             <div className="recovery-banner-actions">
               <button
@@ -1887,7 +1987,8 @@ function FolioWorkspace() {
               </button>
             </div>
           </div>
-        )}
+          );
+        })()}
         {conflictState && activeDoc && conflictState.docId === activeDoc.meta.id && (
           <div className="recovery-banner conflict" role="alert">
             <span>
@@ -2126,8 +2227,10 @@ function FolioWorkspace() {
                   onContentChange={(nextContent, meta) => {
                     latestContentRef.current = nextContent;
                     if (meta.collabMode && meta.collabSynced && navigator.onLine) {
-                      hasUnsavedChangesRef.current = false;
-                      setSaveState("saved");
+                      if (!hasPendingSaveTimer()) {
+                        hasUnsavedChangesRef.current = false;
+                        setSaveState("saved");
+                      }
                       setLastSavedAt(
                         new Date().toLocaleTimeString("zh-CN", {
                           hour: "2-digit",
