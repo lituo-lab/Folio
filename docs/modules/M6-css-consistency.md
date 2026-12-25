@@ -4,7 +4,7 @@
 1. **六条布局铁律永不回归**：
    - 外壳无双滚动条（`html / body` 不溢出，仅 `.editor-pane` 8px 与 `.right-rail` 6px 细滚动条）；
    - `.doc-title-input` 严格保留 `margin-bottom: 24px`；
-   - `.paper-container` 保持标准 `960px` / 宽屏 `1440px` 两档；
+   - `.paper-container` 保持标准 `960px` / 宽屏 `1180px` 两档；
    - `.ProseMirror` 保持 `min-height: 0`（短文底部无大块空白）；
    - 公式无底色背景（含 hover/selected），脚注无外框；
    - 侧栏 `#fefefe` / 正文 `#ffffff` / 分隔线 `#e9ebef` 低饱和中性配色，主按钮统一柔和企业蓝 `#467cf3`。
@@ -14,8 +14,8 @@
 5. **键盘焦点与打印统一收口**：统一 `:focus-visible` 柔和淡蓝焦点环；`@media print` 集中管理，不再散落多处。
 
 ## 2. 魔鬼测试场景（固化到 `scripts/tests/m6-css-consistency.mjs`）
-- [x] 桌面端（1440×900）浏览态与编辑态：无 `+ ⋮⋮` 拖拽手柄 DOM；6 条布局铁律实测计算值 100% 达标（无双滚动条、`titleMb=24px`、`paperMaxW=1440px` 默认宽屏、`pmMinH=0px`、`sidebar=#fefefe`、`border=#e9ebef`、`titleWeight=600`、`15px/27px`）。
-- [x] 页宽开关切换 → 默认 `.paper-container.wide-mode` 为 `1440px`，切回标准精确切换为 `960px`，再切回宽屏恢复 `1440px`（并持久化至 `localStorage`）。
+- [x] 桌面端（1440×900）浏览态与编辑态：无 `+ ⋮⋮` 拖拽手柄 DOM；6 条布局铁律实测计算值 100% 达标（无双滚动条、`titleMb=24px`、`paperMaxW=1180px` 默认宽屏、`pmMinH=0px`、`sidebar=#fefefe`、`border=#e9ebef`、`titleWeight=600`、`15px/25.5px`）。
+- [x] 页宽开关切换 → 默认 `.paper-container.wide-mode` 为 `1180px`，切回标准精确切换为 `960px`，再切回宽屏恢复 `1180px`（并持久化至 `localStorage`）。
 - [x] 全站主按钮一致性：账号与新建弹窗主按钮背景均为 `rgb(70, 124, 243)`（`#467cf3`）。
 - [x] 移动端窄屏（390×844）：水平零溢出（`scrollWidth <= innerWidth`），顶栏触控按钮高度 `>= 36px`。
 - [x] 打印媒体（`emulateMedia("print")`）：`html/body` 为 `overflow: visible` 且隐藏全部非正文侧栏/顶栏。

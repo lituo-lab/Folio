@@ -95,7 +95,7 @@ function InlineImageView(props: NodeViewProps) {
 
     const handleMouseMove = (moveEvent: MouseEvent) => {
       const deltaX = side === "left" ? startX - moveEvent.clientX : moveEvent.clientX - startX;
-      const nextWidth = Math.max(80, Math.min(1120, Math.round(initialWidth + deltaX)));
+      const nextWidth = Math.max(80, Math.min(1180, Math.round(initialWidth + deltaX)));
       setResizingWidth(nextWidth);
       setWidthInput(String(nextWidth));
     };
@@ -104,7 +104,7 @@ function InlineImageView(props: NodeViewProps) {
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
       const deltaX = side === "left" ? startX - upEvent.clientX : upEvent.clientX - startX;
-      const finalWidth = Math.max(80, Math.min(1120, Math.round(initialWidth + deltaX)));
+      const finalWidth = Math.max(80, Math.min(1180, Math.round(initialWidth + deltaX)));
       setResizingWidth(null);
       updateAttributes({ width: finalWidth });
     };
@@ -124,7 +124,7 @@ function InlineImageView(props: NodeViewProps) {
       syncRenderedSize();
       return;
     }
-    const clamped = Math.max(80, Math.min(1120, Math.round(parsed)));
+    const clamped = Math.max(80, Math.min(1180, Math.round(parsed)));
     updateAttributes({ width: clamped });
     setWidthInput(String(clamped));
   };
@@ -134,7 +134,7 @@ function InlineImageView(props: NodeViewProps) {
     if (width !== null) {
       updateAttributes({ width: null });
     } else {
-      updateAttributes({ width: Math.max(120, Math.min(1120, naturalW)) });
+      updateAttributes({ width: Math.max(120, Math.min(1180, naturalW)) });
     }
   };
 

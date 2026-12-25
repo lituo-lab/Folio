@@ -685,7 +685,7 @@ export function EditorContextMenu(props: EditorContextMenuProps) {
                   const pos = menu.nodePos;
                   const nat = menu.imgEl?.naturalWidth || 760;
                   setMenu(null);
-                  updateNodeAttrsAt(pos, { width: Math.max(120, Math.min(1120, Math.round(nat * 0.5))) });
+                  updateNodeAttrsAt(pos, { width: Math.max(120, Math.min(1180, Math.round(nat * 0.5))) });
                 }}
               >
                 <Maximize2 size={12} />

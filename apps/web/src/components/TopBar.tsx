@@ -546,7 +546,7 @@ export function TopBar(props: TopBarProps) {
                   }}
                 >
                   {widePage ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-                  <span>{widePage ? "切回标准页宽 (960px)" : "宽屏页宽 (1440px)"}</span>
+                  <span>{widePage ? "切回标准页宽 (960px)" : "宽屏页宽 (1180px)"}</span>
                 </button>
               )}
               {activeDoc && (

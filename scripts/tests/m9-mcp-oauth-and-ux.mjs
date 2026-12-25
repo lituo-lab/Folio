@@ -549,12 +549,16 @@ async function main() {
         titleMb: title ? getComputedStyle(title).marginBottom : null,
         paperMaxW: paper ? getComputedStyle(paper).maxWidth : null,
         pmMinH: pm ? getComputedStyle(pm).minHeight : null,
+        pmFontSize: pm ? getComputedStyle(pm).fontSize : null,
+        pmLineHeight: pm ? getComputedStyle(pm).lineHeight : null,
         editable
       };
     })()`);
     assert(
       !ironCheck.htmlOv && !ironCheck.bodyOv && ironCheck.titleMb === "24px" &&
-      ironCheck.paperMaxW === "1440px" && ironCheck.pmMinH === "0px" && ironCheck.editable === "true",
+      ironCheck.paperMaxW === "1180px" && ironCheck.pmMinH === "0px" &&
+      ironCheck.pmFontSize === "15px" && ironCheck.pmLineHeight === "25.5px" &&
+      ironCheck.editable === "true",
       `layout iron rules or edit mode failed: ${JSON.stringify(ironCheck)}`
     );
     console.log("M9-6. Smooth doc switch (zero blank flash), layout iron rules & edit mode OK");
