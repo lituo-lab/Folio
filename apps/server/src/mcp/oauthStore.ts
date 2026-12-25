@@ -5,8 +5,10 @@ import { DatabaseSync } from "node:sqlite";
 export const oauthSecret = () => randomBytes(32).toString("base64url");
 const digest = (secret: string) => createHash("sha256").update(secret).digest("base64url");
 export const ACCESS_TTL = 8 * 60 * 60;
-const PENDING_CLIENT_TTL_MS = 24 * 60 * 60 * 1000;
-const AUTHORIZED_CLIENT_TTL_MS = 90 * PENDING_CLIENT_TTL_MS;
+const PENDING_CLIENT_TTL_MS = 2 * 60 * 60 * 1000;
+const AUTHORIZED_CLIENT_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const MAX_PENDING_CLIENTS = 500;
+const MAX_TOTAL_CLIENTS = 5000;
 const CODE_TTL_MS = 120_000;
 
 export interface Client {
@@ -26,9 +28,13 @@ interface Grant {
 
 export class McpOAuthStore {
   private readonly db: DatabaseSync;
+  private readonly ownsDb: boolean;
 
-  constructor(rootDir: string) {
-    this.db = new DatabaseSync(path.join(rootDir, "folio.db"));
+  constructor(dbOrRootDir: DatabaseSync | string) {
+    this.ownsDb = typeof dbOrRootDir === "string";
+    this.db = typeof dbOrRootDir === "string"
+      ? new DatabaseSync(path.join(dbOrRootDir, "folio.db"))
+      : dbOrRootDir;
     this.db.exec(`
       PRAGMA busy_timeout = 3000;
       CREATE TABLE IF NOT EXISTS mcp_clients (
@@ -78,7 +84,9 @@ export class McpOAuthStore {
   }
 
   close() {
-    this.db.close();
+    if (this.ownsDb) {
+      this.db.close();
+    }
   }
 
   prune() {
@@ -91,11 +99,23 @@ export class McpOAuthStore {
   register(name: string, redirects: string[]): Client | null {
     const id = oauthSecret();
     const now = Date.now();
+    this.db.prepare("DELETE FROM mcp_clients WHERE expires <= ?").run(now);
     const row = this.db.prepare(`
       INSERT INTO mcp_clients (id, name, redirects, expires)
-      SELECT ?, ?, ?, ? WHERE (SELECT count(*) FROM mcp_clients WHERE expires > ?) < 5000
+      SELECT ?, ?, ?, ?
+      WHERE (SELECT count(*) FROM mcp_clients WHERE authorized = 0 AND expires > ?) < ?
+        AND (SELECT count(*) FROM mcp_clients WHERE expires > ?) < ?
       RETURNING id
-    `).get(id, name, JSON.stringify(redirects), now + PENDING_CLIENT_TTL_MS, now);
+    `).get(
+      id,
+      name,
+      JSON.stringify(redirects),
+      now + PENDING_CLIENT_TTL_MS,
+      now,
+      MAX_PENDING_CLIENTS,
+      now,
+      MAX_TOTAL_CLIENTS
+    );
     return row ? { id, name, redirects } : null;
   }
 

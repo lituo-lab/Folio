@@ -121,7 +121,7 @@ export function registerOAuthRoutes(
   }));
 
   app.post("/mcp/oauth/register", { bodyLimit: 8192 }, async (request, reply) => {
-    if (!ctx.checkRateLimit(`mcp-register:${request.ip}`, 30, 60_000)) {
+    if (!ctx.checkRateLimit(`mcp-register:${request.ip}`, 15, 60_000)) {
       return oauthError(reply, "temporarily_unavailable", 429);
     }
     const input = request.body as Record<string, unknown> | null;
@@ -153,15 +153,15 @@ export function registerOAuthRoutes(
   });
 
   app.get<{ Querystring: Record<string, unknown> }>("/mcp/oauth/authorize", async (request, reply) => {
+    if (!ctx.checkRateLimit(`mcp-authorize:${request.ip}`, 90, 60_000)) {
+      return oauthError(reply, "temporarily_unavailable", 429);
+    }
     const query = request.query;
     const clientId = query.client_id;
     const redirect = query.redirect_uri;
     const challenge = query.code_challenge;
     const state = query.state;
     const client = typeof clientId === "string" ? db.client(clientId) : null;
-    if (!ctx.checkRateLimit(`mcp-authorize:${request.ip}`, 90, 60_000)) {
-      return oauthError(reply, "temporarily_unavailable", 429);
-    }
     if (!client || typeof redirect !== "string" || !client.redirects.some((uri) => matchesRedirect(uri, redirect))) {
       return oauthError(reply, "invalid_request");
     }

@@ -1,0 +1,565 @@
+#!/usr/bin/env node
+/**
+ * M9 专项端到端测试：
+ * 1. 远程只读 MCP + OAuth 2.1 (DCR -> PKCE S256 -> 原子兑换防重放 -> 缩进 JSON -> 权限隔离 -> 活跃协同 flush -> 撤销/登出失效 -> 404/Host/Origin 防护)
+ * 2. 侧边栏底部右键菜单视口翻转/不截断
+ * 3. 打开与切换文档不闪回空白正文
+ */
+import { spawn } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  api,
+  assert,
+  launchChromeTab,
+  sleep,
+  waitForSelector,
+  waitHealth
+} from "./_shared/browser.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, "../..");
+const serverReq = createRequire(path.join(repoRoot, "apps/server/package.json"));
+const Y = serverReq("yjs");
+const syncProtocol = serverReq("y-protocols/sync");
+const encoding = serverReq("lib0/encoding");
+const decoding = serverReq("lib0/decoding");
+const fastifyWsReq = createRequire(serverReq.resolve("@fastify/websocket"));
+const { WebSocket: WebSocketCtor } = fastifyWsReq("ws");
+
+function sha256Base64Url(input) {
+  return crypto.createHash("sha256").update(input).digest("base64url");
+}
+
+function connectCollab(wsUrl, token) {
+  return new Promise((resolve, reject) => {
+    const ydoc = new Y.Doc();
+    const ws = new WebSocketCtor(wsUrl, { headers: { Authorization: `Bearer ${token}` } });
+    let synced = false;
+    ws.on("open", () => {
+      const enc = encoding.createEncoder();
+      encoding.writeVarUint(enc, 0);
+      syncProtocol.writeSyncStep1(enc, ydoc);
+      ws.send(encoding.toUint8Array(enc));
+    });
+    ws.on("message", (raw) => {
+      const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+      const dec = decoding.createDecoder(new Uint8Array(buf));
+      const msgType = decoding.readVarUint(dec);
+      if (msgType !== 0) return;
+      const enc = encoding.createEncoder();
+      encoding.writeVarUint(enc, 0);
+      const syncType = syncProtocol.readSyncMessage(dec, enc, ydoc, "remote");
+      if (encoding.length(enc) > 1 && ws.readyState === ws.OPEN) {
+        ws.send(encoding.toUint8Array(enc));
+      }
+      if ((syncType === 1 || syncType === 2) && !synced) {
+        synced = true;
+        resolve({ ydoc, ws });
+      }
+    });
+    ydoc.on("update", (u, origin) => {
+      if (origin === "remote" || ws.readyState !== ws.OPEN) return;
+      const enc = encoding.createEncoder();
+      encoding.writeVarUint(enc, 0);
+      syncProtocol.writeUpdate(enc, u);
+      ws.send(encoding.toUint8Array(enc));
+    });
+    ws.on("error", (err) => {
+      if (!synced) reject(err);
+    });
+  });
+}
+
+async function mcpRpc(baseUrl, accessToken, payload, pretty = false) {
+  const body = pretty ? JSON.stringify(payload, null, 2) + "\n" : JSON.stringify(payload);
+  const res = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      Authorization: `Bearer ${accessToken}`
+    },
+    body
+  });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {}
+  return { status: res.status, headers: res.headers, json, text };
+}
+
+async function issueOAuthAccessToken(baseUrl, sessionCookie, clientId, redirectUri) {
+  const verifier = crypto.randomBytes(48).toString("base64url");
+  const challenge = sha256Base64Url(verifier);
+  const state = "st_" + crypto.randomBytes(8).toString("hex");
+  const resource = `${baseUrl}/mcp`;
+  const authUrl = new URL(`${baseUrl}/mcp/oauth/authorize`);
+  authUrl.searchParams.set("response_type", "code");
+  authUrl.searchParams.set("client_id", clientId);
+  authUrl.searchParams.set("redirect_uri", redirectUri);
+  authUrl.searchParams.set("code_challenge", challenge);
+  authUrl.searchParams.set("code_challenge_method", "S256");
+  authUrl.searchParams.set("scope", "folio:read");
+  authUrl.searchParams.set("resource", resource);
+  authUrl.searchParams.set("state", state);
+
+  const authPage = await fetch(authUrl, {
+    headers: { Cookie: `folio_session=${sessionCookie}` }
+  });
+  assert(authPage.status === 200, `authorize page status=${authPage.status}`);
+  const html = await authPage.text();
+  const ticketMatch = html.match(/name="ticket" value="([^"]+)"/);
+  assert(ticketMatch, "expected approval ticket in authorize page");
+
+  const approveRes = await fetch(`${baseUrl}/mcp/oauth/approve`, {
+    method: "POST",
+    redirect: "manual",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Origin: baseUrl,
+      Cookie: `folio_session=${sessionCookie}`
+    },
+    body: new URLSearchParams({ ticket: ticketMatch[1], decision: "approve" }).toString()
+  });
+  assert(approveRes.status === 303, `approve status=${approveRes.status}`);
+  const location = approveRes.headers.get("location") || "";
+  const callback = new URL(location);
+  assert(callback.searchParams.get("state") === state, "state mismatch on callback");
+  const code = callback.searchParams.get("code");
+  assert(code, "expected authorization code in callback");
+
+  const tokenForm = new URLSearchParams({
+    grant_type: "authorization_code",
+    code,
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    code_verifier: verifier,
+    resource
+  }).toString();
+  const tokenRes = await fetch(`${baseUrl}/mcp/oauth/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: tokenForm
+  });
+  assert(tokenRes.status === 200, `token status=${tokenRes.status}`);
+  const tokenJson = await tokenRes.json();
+  assert(tokenJson.access_token && tokenJson.scope === "folio:read", "expected access_token");
+
+  // Replay with same authorization code MUST be rejected
+  const replayRes = await fetch(`${baseUrl}/mcp/oauth/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: tokenForm
+  });
+  assert(replayRes.status === 400, `code replay must fail 400, got ${replayRes.status}`);
+
+  return { accessToken: tokenJson.access_token, code, verifier };
+}
+
+async function testDisabledMcpReturns404() {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "folio-m9-disabled-"));
+  const port = 4471;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const srv = spawn(process.execPath, ["apps/server/dist/index.js"], {
+    cwd: repoRoot,
+    env: { ...process.env, FOLIO_PORT: String(port), FOLIO_HOST: "127.0.0.1", FOLIO_WORKSPACE: tmpDir },
+    stdio: "pipe"
+  });
+  try {
+    await waitHealth(baseUrl);
+    for (const p of ["/mcp", "/mcp/authorizations", "/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource"]) {
+      const r = await api(baseUrl, p);
+      assert(r.status === 404 && r.json?.error === "Not found", `disabled MCP path ${p} expected 404 JSON, got ${r.status}`);
+    }
+    console.log("M9-1. Disabled MCP & unknown /.well-known/* return 404 JSON OK");
+  } finally {
+    srv.kill("SIGTERM");
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function main() {
+  await testDisabledMcpReturns404();
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "folio-m9-test-"));
+  const wsDir = path.join(tmpRoot, "workspace");
+  const port = 4472;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const srvLogs = [];
+  const srv = spawn(process.execPath, ["apps/server/dist/index.js"], {
+    cwd: repoRoot,
+    env: {
+      ...process.env,
+      FOLIO_PORT: String(port),
+      FOLIO_HOST: "127.0.0.1",
+      FOLIO_WORKSPACE: wsDir,
+      FOLIO_MCP_ORIGIN: baseUrl,
+      FOLIO_TRUST_PROXY: "127.0.0.1"
+    },
+    stdio: "pipe"
+  });
+  srv.stdout.on("data", (d) => srvLogs.push(String(d)));
+  srv.stderr.on("data", (d) => srvLogs.push(String(d)));
+
+  let chrome = null;
+  try {
+    await waitHealth(baseUrl);
+
+    // Register two distinct users: alice & bob
+    const regAlice = await api(baseUrl, "/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ username: "alice", displayName: "Alice", password: "alicepassword", inviteCode: "FOLIO-TEAM" })
+    });
+    assert(regAlice.status === 201 && regAlice.json?.token, "register alice");
+    const aliceToken = regAlice.json.token;
+
+    const regBob = await api(baseUrl, "/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ username: "bob", displayName: "Bob", password: "bobpassword", inviteCode: "FOLIO-TEAM" })
+    });
+    assert(regBob.status === 201 && regBob.json?.token, "register bob");
+    const bobToken = regBob.json.token;
+
+    const alicePrivate = (await api(baseUrl, "/api/docs", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "Alice Private Note",
+        content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "ALICE_SECRET_901" }] }] }
+      })
+    }, aliceToken)).json;
+    const publicDoc = (await api(baseUrl, "/api/docs", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "Team Shared Spec",
+        spaceOwnerId: "public",
+        content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "PUBLIC_WIKI_902" }] }] }
+      })
+    }, aliceToken)).json;
+    const bobPrivate = (await api(baseUrl, "/api/docs", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "Bob Secret",
+        content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "BOB_SECRET_903" }] }] }
+      })
+    }, bobToken)).json;
+
+    // 2. OAuth metadata, 401 challenge, Host/Origin rejection, unknown /.well-known/ 404
+    const unauthMcp = await api(baseUrl, "/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }) });
+    assert(unauthMcp.status === 401 && (unauthMcp.headers.get("www-authenticate") || "").includes("oauth-protected-resource/mcp"), "401 WWW-Authenticate");
+    const badHostStatus = await new Promise((resolve, reject) => {
+      const req = http.request({
+        host: "127.0.0.1",
+        port,
+        path: "/.well-known/oauth-authorization-server",
+        method: "GET",
+        headers: { Host: "evil.example" }
+      }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    assert(badHostStatus === 403, `bad Host must be 403, got ${badHostStatus}`);
+    const badOrigin = await api(baseUrl, "/mcp", { method: "POST", headers: { Origin: "https://evil.example" }, body: "{}" });
+    assert(badOrigin.status === 403, `bad Origin must be 403, got ${badOrigin.status}`);
+    const unknownWellKnown = await api(baseUrl, "/.well-known/oauth-protected-resource");
+    assert(unknownWellKnown.status === 404 && unknownWellKnown.json?.error === "Not found", "unknown well-known must be 404 JSON");
+
+    // 3. DCR & OAuth PKCE flow
+    const badDcr = await api(baseUrl, "/mcp/oauth/register", {
+      method: "POST",
+      body: JSON.stringify({ client_name: "Bad", redirect_uris: ["http://evil.example/cb"] })
+    });
+    assert(badDcr.status === 400, "non-loopback http redirect must fail");
+
+    const dcr = await api(baseUrl, "/mcp/oauth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        client_name: "Automated MCP Client",
+        redirect_uris: ["http://127.0.0.1/callback"],
+        grant_types: ["authorization_code", "refresh_token"],
+        token_endpoint_auth_method: "none"
+      })
+    });
+    assert(dcr.status === 201 && dcr.json?.client_id, "DCR registration");
+    const clientId = dcr.json.client_id;
+
+    const redirectUri = "http://127.0.0.1:59876/callback";
+    const { accessToken: aliceMcpToken, code: issuedCode } = await issueOAuthAccessToken(
+      baseUrl,
+      aliceToken,
+      clientId,
+      redirectUri
+    );
+    console.log("M9-2. OAuth discovery, DCR, PKCE S256 & replay prevention OK");
+
+    // 4. Indented JSON POST on /mcp + read-only tool list + ACL isolation + unknown owner + collab flush
+    const listToolsRes = await mcpRpc(baseUrl, aliceMcpToken, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+      params: {}
+    }, true);
+    assert(listToolsRes.status === 200, `indented JSON tools/list failed: ${listToolsRes.status} ${listToolsRes.text}`);
+    const toolNames = (listToolsRes.json?.result?.tools || []).map((t) => t.name).sort();
+    assert(
+      JSON.stringify(toolNames) === JSON.stringify(["folio_get_doc", "folio_list_docs", "folio_search_docs"]),
+      `unexpected tools: ${JSON.stringify(toolNames)}`
+    );
+
+    const searchRes = await mcpRpc(baseUrl, aliceMcpToken, {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "folio_search_docs", arguments: { query: "SECRET" } }
+    }, true);
+    const searchItems = searchRes.json?.result?.structuredContent?.items || [];
+    assert(
+      searchItems.some((it) => it.id === alicePrivate.meta.id) &&
+      !searchItems.some((it) => it.id === bobPrivate.meta.id),
+      `ACL search leak/miss: ${JSON.stringify(searchItems)}`
+    );
+
+    const unknownOwnerList = await mcpRpc(baseUrl, aliceMcpToken, {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "folio_list_docs", arguments: { owner: "nonexistent_space_xyz" } }
+    });
+    assert((unknownOwnerList.json?.result?.structuredContent?.items || []).length === 0, "unknown owner must return empty list, not admin space");
+
+    const publicList = await mcpRpc(baseUrl, aliceMcpToken, {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "folio_list_docs", arguments: { owner: "public" } }
+    });
+    assert(
+      (publicList.json?.result?.structuredContent?.items || []).some((it) => it.id === publicDoc.meta.id),
+      "public space list should include Team Shared Spec"
+    );
+
+    const bobDocDenied = await mcpRpc(baseUrl, aliceMcpToken, {
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: { name: "folio_get_doc", arguments: { doc_ref: String(bobPrivate.meta.docNumber) } }
+    });
+    assert(bobDocDenied.json?.result?.isError === true, "reading bob private doc must return isError");
+
+    // Live collab edit should be immediately flushed and visible to folio_get_doc
+    const collab = await connectCollab(`ws://127.0.0.1:${port}/collab/${alicePrivate.meta.id}`, aliceToken);
+    collab.ydoc.transact(() => {
+      const p = new Y.XmlElement("paragraph");
+      const t = new Y.XmlText();
+      t.insert(0, "LIVE_COLLAB_EDIT_904");
+      p.insert(0, [t]);
+      collab.ydoc.getXmlFragment("default").push([p]);
+    }, "local");
+    await sleep(120);
+    const readFlushed = await mcpRpc(baseUrl, aliceMcpToken, {
+      jsonrpc: "2.0",
+      id: 6,
+      method: "tools/call",
+      params: { name: "folio_get_doc", arguments: { doc_ref: String(alicePrivate.meta.docNumber) } }
+    });
+    const docText = readFlushed.json?.result?.structuredContent?.text || "";
+    assert(docText.includes("LIVE_COLLAB_EDIT_904"), `expected flushed live collab edit in folio_get_doc, got ${docText}`);
+    collab.ws.close();
+    console.log("M9-3. MCP indented JSON, ACL isolation, unknown owner guard & collab flush OK");
+
+    // 5. Revocation & web logout immediate invalidation + log redaction
+    const authListPage = await fetch(`${baseUrl}/mcp/authorizations`, {
+      headers: { Cookie: `folio_session=${aliceToken}` }
+    });
+    const authListHtml = await authListPage.text();
+    const revokeIdMatch = authListHtml.match(/name="id" value="([^"]+)"/);
+    assert(revokeIdMatch, "expected active grant id on /mcp/authorizations");
+    const revokeRes = await fetch(`${baseUrl}/mcp/authorizations/revoke`, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Origin: baseUrl,
+        Cookie: `folio_session=${aliceToken}`
+      },
+      body: new URLSearchParams({ id: revokeIdMatch[1] }).toString()
+    });
+    assert(revokeRes.status === 303, `revoke status=${revokeRes.status}`);
+    const afterRevoke = await mcpRpc(baseUrl, aliceMcpToken, { jsonrpc: "2.0", id: 7, method: "tools/list", params: {} });
+    assert(afterRevoke.status === 401, `revoked MCP token must return 401, got ${afterRevoke.status}`);
+
+    const { accessToken: secondToken } = await issueOAuthAccessToken(baseUrl, aliceToken, clientId, redirectUri);
+    const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: "POST",
+      headers: { Cookie: `folio_session=${aliceToken}` }
+    });
+    assert(logoutRes.status === 200, "logout ok");
+    const afterLogout = await mcpRpc(baseUrl, secondToken, { jsonrpc: "2.0", id: 8, method: "tools/list", params: {} });
+    assert(afterLogout.status === 401, `logged-out session must invalidate MCP token, got ${afterLogout.status}`);
+
+    const allLogs = srvLogs.join("");
+    assert(
+      !allLogs.includes(aliceMcpToken) && !allLogs.includes(secondToken) && !allLogs.includes(issuedCode),
+      "server logs must never contain OAuth codes or access tokens"
+    );
+    console.log("M9-4. Grant revocation, logout invalidation & OAuth log redaction OK");
+
+    // 6. Browser UI checks: bottom sidebar context menu clamping & smooth doc open without blank body
+    const loginAdmin = await api(baseUrl, "/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username: "admin", password: "1" })
+    });
+    const adminToken = loginAdmin.json.token;
+    const createdDocs = [];
+    for (let i = 1; i <= 24; i += 1) {
+      const created = (await api(baseUrl, "/api/docs", {
+        method: "POST",
+        body: JSON.stringify({
+          title: `Sidebar Item ${i}`,
+          content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: `SMOKE_BODY_${i}_CONTENT` }] }] }
+        })
+      }, adminToken)).json;
+      createdDocs.push(created);
+    }
+
+    chrome = await launchChromeTab(9372, path.join(tmpRoot, "prof"), baseUrl, 1280, 720);
+    await waitForSelector(chrome.cdp, "#folio-login-user");
+    await chrome.cdp.eval(`(() => {
+      const setVal = (sel, val) => {
+        const el = document.querySelector(sel);
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, val);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      setVal("#folio-login-user", "admin");
+      setVal("#folio-login-pwd", "1");
+      document.querySelector('button[type="submit"]')?.click();
+    })()`);
+    await waitForSelector(chrome.cdp, ".space-home-hero");
+    await chrome.cdp.eval(`document.querySelector('.perm-header button[aria-label="关闭"]')?.click()`);
+    await waitForSelector(chrome.cdp, ".tree-scroll .tree-row");
+
+    // Scroll sidebar to bottom and right-click the lowest visible tree row
+    const menuRect = await chrome.cdp.eval(`(async () => {
+      const nav = document.querySelector(".tree-scroll");
+      nav.scrollTop = nav.scrollHeight;
+      await new Promise((r) => setTimeout(r, 120));
+      const rows = Array.from(document.querySelectorAll(".tree-scroll .tree-row"));
+      const last = rows[rows.length - 1];
+      last.scrollIntoView({ block: "end" });
+      await new Promise((r) => setTimeout(r, 80));
+      const r = last.getBoundingClientRect();
+      last.dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: r.left + 40,
+        clientY: r.top + r.height / 2
+      }));
+      await new Promise((r) => setTimeout(r, 120));
+      const menu = document.querySelector(".sidebar-context-menu");
+      if (!menu) return null;
+      const mr = menu.getBoundingClientRect();
+      const delBtn = Array.from(menu.querySelectorAll("button")).find((b) => b.textContent.includes("删除"));
+      const dr = delBtn ? delBtn.getBoundingClientRect() : null;
+      return {
+        top: mr.top,
+        bottom: mr.bottom,
+        vh: window.innerHeight,
+        delBottom: dr ? dr.bottom : null
+      };
+    })()`);
+    assert(
+      menuRect && menuRect.top >= 4 && menuRect.bottom <= menuRect.vh - 4 && menuRect.delBottom <= menuRect.vh - 4,
+      `bottom sidebar context menu clipped: ${JSON.stringify(menuRect)}`
+    );
+    await chrome.cdp.eval(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+    console.log("M9-5. Bottom sidebar context menu fully visible inside viewport OK");
+
+    // Observe DOM mutations during doc switch: title must NEVER appear with an empty .ProseMirror body, and skeleton must NOT replace existing content
+    const switchCheck = await chrome.cdp.eval(`(async () => {
+      let sawBlankBodyWithTitle = false;
+      let sawSkeletonOnSwitch = false;
+      const pane = document.querySelector(".editor-pane");
+      const obs = new MutationObserver(() => {
+        if (document.querySelector(".doc-skeleton")) {
+          sawSkeletonOnSwitch = true;
+        }
+        const titleEl = document.querySelector(".doc-title-readonly");
+        const pm = document.querySelector(".ProseMirror");
+        if (titleEl && titleEl.textContent.includes("Sidebar Item 18")) {
+          if (!pm || !pm.textContent.includes("SMOKE_BODY_18_CONTENT")) {
+            sawBlankBodyWithTitle = true;
+          }
+        }
+      });
+      obs.observe(pane, { childList: true, subtree: true, characterData: true });
+      const targetRow = Array.from(document.querySelectorAll(".tree-scroll .tree-row"))
+        .find((el) => el.textContent.includes("Sidebar Item 18"));
+      targetRow.click();
+      for (let i = 0; i < 40; i += 1) {
+        const titleEl = document.querySelector(".doc-title-readonly");
+        const pm = document.querySelector(".ProseMirror");
+        if (titleEl?.textContent.includes("Sidebar Item 18") && pm?.textContent.includes("SMOKE_BODY_18_CONTENT")) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await new Promise((r) => setTimeout(r, 350));
+      obs.disconnect();
+      return {
+        sawBlankBodyWithTitle,
+        sawSkeletonOnSwitch,
+        finalText: document.querySelector(".ProseMirror")?.textContent || ""
+      };
+    })()`);
+    assert(
+      !switchCheck.sawBlankBodyWithTitle && !switchCheck.sawSkeletonOnSwitch && switchCheck.finalText.includes("SMOKE_BODY_18_CONTENT"),
+      `doc open flashed blank body or skeleton: ${JSON.stringify(switchCheck)}`
+    );
+    const ironCheck = await chrome.cdp.eval(`(async () => {
+      const editBtn = Array.from(document.querySelectorAll(".mode-switch-btn")).find((b) => b.textContent.trim() === "编辑");
+      editBtn?.click();
+      await new Promise((r) => setTimeout(r, 300));
+      const htmlOv = document.documentElement.scrollHeight > window.innerHeight + 2;
+      const bodyOv = document.body.scrollHeight > window.innerHeight + 2;
+      const title = document.querySelector(".doc-title-input");
+      const paper = document.querySelector(".paper-container");
+      const pm = document.querySelector(".ProseMirror");
+      const editable = pm?.getAttribute("contenteditable");
+      return {
+        htmlOv,
+        bodyOv,
+        titleMb: title ? getComputedStyle(title).marginBottom : null,
+        paperMaxW: paper ? getComputedStyle(paper).maxWidth : null,
+        pmMinH: pm ? getComputedStyle(pm).minHeight : null,
+        editable
+      };
+    })()`);
+    assert(
+      !ironCheck.htmlOv && !ironCheck.bodyOv && ironCheck.titleMb === "24px" &&
+      ironCheck.paperMaxW === "960px" && ironCheck.pmMinH === "0px" && ironCheck.editable === "true",
+      `layout iron rules or edit mode failed: ${JSON.stringify(ironCheck)}`
+    );
+    console.log("M9-6. Smooth doc switch (zero blank flash), layout iron rules & edit mode OK");
+
+    console.log("\nALL M9 REMOTE MCP, OAUTH & UX GATES PASSED.");
+  } finally {
+    try { chrome?.cdp.close(); } catch {}
+    try { chrome?.proc.kill("SIGKILL"); } catch {}
+    try { srv.kill("SIGKILL"); } catch {}
+    try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   ChevronsDownUp,
@@ -19,6 +20,7 @@ import {
 import type { TreeItemSummary } from "@folio/shared";
 import type { FavoriteDocEntry } from "./SearchModal";
 import { copyTextWithFallback } from "../utils/clipboard";
+import { computeMenuPosition } from "../utils/menuPosition";
 
 export type SidebarContextMenuTarget =
   | {
@@ -95,11 +97,21 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
     onOpenFilter,
     onOpenTrash
   } = props;
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState({ x: contextMenu.x, y: contextMenu.y });
+
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    setPos(computeMenuPosition(contextMenu.x, contextMenu.y, rect.width, rect.height));
+  }, [contextMenu]);
 
   return (
     <div
+      ref={menuRef}
       className="sidebar-context-menu"
-      style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x}px` }}
+      style={{ top: `${pos.y}px`, left: `${pos.x}px` }}
       role="menu"
       onContextMenu={(event) => event.preventDefault()}
     >

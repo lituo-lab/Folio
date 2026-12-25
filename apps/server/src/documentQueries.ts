@@ -2,15 +2,38 @@ import type { UserProfile } from "@folio/shared";
 import { AuthDatabase } from "./authDb.js";
 import type { ServerHttpContext } from "./httpContext.js";
 
+async function resolveRequestedSpace(
+  store: ServerHttpContext["store"],
+  owner?: string
+): Promise<{ isSharedScope: boolean; targetOwnerId: string | undefined; users: UserProfile[] } | null> {
+  const requestedOwner = owner?.trim();
+  const users = await store.listUsers();
+  if (!requestedOwner) {
+    return { isSharedScope: false, targetOwnerId: undefined, users };
+  }
+  if (requestedOwner === "__shared__") {
+    return { isSharedScope: true, targetOwnerId: undefined, users };
+  }
+  const lowered = requestedOwner.toLowerCase();
+  const matched = users.find((u) => u.id === requestedOwner || u.username.toLowerCase() === lowered);
+  if (!matched) {
+    return null;
+  }
+  return { isSharedScope: false, targetOwnerId: matched.id, users };
+}
+
 export async function listVisibleDocs(
   { store }: Pick<ServerHttpContext, "store">,
   user: UserProfile,
   owner?: string
 ) {
-  const requestedOwner = owner?.trim();
-  return requestedOwner === "__shared__"
+  const resolved = await resolveRequestedSpace(store, owner);
+  if (!resolved) {
+    return [];
+  }
+  return resolved.isSharedScope
     ? store.getSharedWithMeTreeSummary(user)
-    : store.getTreeSummary(requestedOwner || user.id, user);
+    : store.getTreeSummary(resolved.targetOwnerId || user.id, user);
 }
 
 export async function searchVisibleDocs(
@@ -20,14 +43,17 @@ export async function searchVisibleDocs(
   owner?: string
 ) {
   const rawQuery = query.trim();
-  const requestedOwner = owner?.trim();
-  const isSharedScope = requestedOwner === "__shared__";
+  const resolved = await resolveRequestedSpace(store, owner);
+  if (!resolved) {
+    return [];
+  }
+  const { isSharedScope, targetOwnerId, users } = resolved;
   const publicIds = isSharedScope
-    ? new Set((await store.listUsers()).filter((u) => u.spaceType === "public").map((u) => u.id))
+    ? new Set(users.filter((u) => u.spaceType === "public").map((u) => u.id))
     : null;
   const candidates = authDb.querySearchDocs(
     rawQuery,
-    isSharedScope ? undefined : requestedOwner,
+    isSharedScope ? undefined : targetOwnerId,
     80
   );
   const needle = rawQuery.toLowerCase();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, forwardRef } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, forwardRef } from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -393,7 +393,15 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
     ydoc: Y.Doc;
     provider: WebsocketProvider;
   } | null>(null);
+  const collabBundleRef = useRef(collabBundle);
+  collabBundleRef.current = collabBundle;
   const collabReadyRef = useRef(true);
+  const preSyncDirtyRef = useRef(false);
+  const pendingPreSyncContentRef = useRef<ProseMirrorNode | null>(null);
+  const pendingScrollTopRef = useRef<number | null>(null);
+  const pendingRestoreSelectionRef = useRef<{ from: number; to: number } | null>(null);
+  const didInitialAutoFocusRef = useRef(false);
+  const prevModeRef = useRef(mode);
   const collabEnabledRef = useRef(collabEnabled);
   collabEnabledRef.current = collabEnabled;
   const initialContentRef = useRef(initialContent);
@@ -441,6 +449,11 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
   canEditRef.current = canEdit;
 
   useEffect(() => {
+    preSyncDirtyRef.current = false;
+    pendingPreSyncContentRef.current = null;
+    pendingScrollTopRef.current = null;
+    pendingRestoreSelectionRef.current = null;
+
     if (!collabEnabled) {
       collabReadyRef.current = true;
       setCollabBundle(null);
@@ -484,6 +497,42 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
       const synced = connected && collabReadyRef.current && provider.synced;
       onCollabStatusChangeRef.current?.({ connected, synced, peers: collectPeers() });
     };
+    let promoted = false;
+    let disposed = false;
+    let composeListenerTarget: HTMLElement | null = null;
+
+    const promoteCollab = () => {
+      if (disposed || promoted) return;
+      const activeEd = editorRef.current;
+      if (activeEd && !activeEd.isDestroyed && activeEd.view.composing) {
+        if (!composeListenerTarget) {
+          composeListenerTarget = activeEd.view.dom;
+          composeListenerTarget.addEventListener("compositionend", onCompositionEnd, { once: true });
+        }
+        return;
+      }
+      const pane = surfaceRef.current?.closest(".editor-pane") as HTMLElement | null;
+      pendingScrollTopRef.current = pane ? pane.scrollTop : null;
+      if (activeEd && !activeEd.isDestroyed && modeRef.current === "edit" && activeEd.isFocused) {
+        const { from, to } = activeEd.state.selection;
+        pendingRestoreSelectionRef.current = { from, to };
+      } else {
+        pendingRestoreSelectionRef.current = null;
+      }
+      if (preSyncDirtyRef.current && activeEd && !activeEd.isDestroyed) {
+        pendingPreSyncContentRef.current = activeEd.getJSON() as ProseMirrorNode;
+      }
+      promoted = true;
+      setCollabBundle({ ydoc, provider });
+    };
+
+    const onCompositionEnd = () => {
+      composeListenerTarget = null;
+      if (!disposed && provider.synced) {
+        window.setTimeout(promoteCollab, 0);
+      }
+    };
+
     const handleStatus = (event: { status: string }) => {
       const connected = event.status === "connected";
       if (!connected) {
@@ -506,8 +555,16 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
     const handleSynced = (synced: boolean) => {
       if (!synced) {
         collabReadyRef.current = false;
+        emitStatus(provider.wsconnected);
+        return;
       }
-      emitStatus(provider.wsconnected);
+      if (!promoted) {
+        // Keep initialContent rendered until Y.Doc finishes initial sync so body never flashes blank
+        promoteCollab();
+      } else {
+        collabReadyRef.current = true;
+        emitStatus(provider.wsconnected);
+      }
     };
 
     const metaMap = ydoc.getMap<string>("meta");
@@ -529,10 +586,14 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
     provider.on("sync", handleSynced);
     provider.on("connection-close", handleConnectionClose);
     provider.awareness.on("change", () => emitStatus());
-    setCollabBundle({ ydoc, provider });
     emitStatus();
 
     return () => {
+      disposed = true;
+      if (composeListenerTarget) {
+        composeListenerTarget.removeEventListener("compositionend", onCompositionEnd);
+        composeListenerTarget = null;
+      }
       window.removeEventListener("pagehide", handlePageHide);
       window.removeEventListener("beforeunload", handlePageHide);
       metaMap.unobserve(handleMetaObserve);
@@ -776,11 +837,14 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
         const isCollabSync = Boolean(
           transaction?.getMeta("y-sync$") || transaction?.getMeta("y-sync")
         );
-        if (collabEnabledRef.current && !collabReadyRef.current && (isCollabSync || !activeEditor.isEditable)) {
+        if (!collabBundleRef.current && collabEnabledRef.current && !isCollabSync && activeEditor.isEditable) {
+          preSyncDirtyRef.current = true;
+        }
+        if (collabEnabledRef.current && collabBundleRef.current && !collabReadyRef.current && (isCollabSync || !activeEditor.isEditable)) {
           // 协同首次同步完成前忽略非用户主动输入的初始化事件，防止把空白编辑器误存成未同步草稿
           return;
         }
-        if (collabEnabledRef.current && !collabReadyRef.current && navigator.onLine) {
+        if (collabEnabledRef.current && collabBundleRef.current && !collabReadyRef.current && navigator.onLine) {
           // 在线建连握手瞬间，若文档为空壳同样忽略
           const docText = activeEditor.state.doc.textContent.trim();
           if (!docText && activeEditor.state.doc.childCount <= 1) {
@@ -813,8 +877,12 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
 
   const editor = useEditor(editorOptions, [docId, docRevisionKey, collabBundle]);
 
-  useEffect(() => {
-    if (!collabBundle || !editor) {
+  useLayoutEffect(() => {
+    if (!collabBundle || !editor || editor.isDestroyed) {
+      return;
+    }
+    const hasCollabExt = editor.extensionManager.extensions.some((ext) => ext.name === "collaboration");
+    if (!hasCollabExt) {
       return;
     }
     const { provider, ydoc } = collabBundle;
@@ -825,7 +893,12 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
       const fragment = ydoc.getXmlFragment("default");
       const seedDoc = initialContentRef.current;
       const metaMap = ydoc.getMap<string>("meta");
-      if (fragment.length === 0 && metaMap.get("seeded") !== "1" && (seedDoc.content?.length ?? 0) > 0) {
+      if (pendingPreSyncContentRef.current) {
+        const preSyncContent = pendingPreSyncContentRef.current;
+        pendingPreSyncContentRef.current = null;
+        preSyncDirtyRef.current = false;
+        editor.commands.setContent(preSyncContent, false);
+      } else if (fragment.length === 0 && metaMap.get("seeded") !== "1" && (seedDoc.content?.length ?? 0) > 0) {
         ydoc.transact(() => {
           metaMap.set("seeded", "1");
         }, "local-seed");
@@ -863,6 +936,28 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
       onOutlineChangeRef.current(headings);
       setFootnotes(nextFootnotes);
       setRelationsDocContent(editor.getJSON() as ProseMirrorNode);
+
+      if (pendingRestoreSelectionRef.current) {
+        const { from, to } = pendingRestoreSelectionRef.current;
+        pendingRestoreSelectionRef.current = null;
+        const maxPos = editor.state.doc.content.size;
+        try {
+          editor.commands.setTextSelection({
+            from: Math.min(Math.max(1, from), maxPos),
+            to: Math.min(Math.max(1, to), maxPos)
+          });
+          editor.view.focus();
+        } catch {
+          // ignore if document structure shifted concurrently
+        }
+      }
+      if (pendingScrollTopRef.current !== null) {
+        const pane = surfaceRef.current?.closest(".editor-pane") as HTMLElement | null;
+        if (pane) {
+          pane.scrollTop = pendingScrollTopRef.current;
+        }
+        pendingScrollTopRef.current = null;
+      }
     };
     if (provider.synced) {
       seedIfEmpty(true);
@@ -911,8 +1006,12 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
     if (mode === "read") {
       clearTableResizeHandle(editor);
     }
+    const modeChangedToEdit = prevModeRef.current !== "edit" && mode === "edit";
+    const shouldInitialAutoFocus = mode === "edit" && !didInitialAutoFocusRef.current;
+    prevModeRef.current = mode;
     setSelectionBubble((prev) => ({ ...prev, open: false }));
-    if (mode === "edit" && !editor.isDestroyed) {
+    if ((modeChangedToEdit || shouldInitialAutoFocus) && mode === "edit" && !editor.isDestroyed) {
+      didInitialAutoFocusRef.current = true;
       const activeTag = document.activeElement?.tagName;
       if (activeTag !== "INPUT" && activeTag !== "TEXTAREA") {
         window.requestAnimationFrame(() => {

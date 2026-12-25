@@ -40,7 +40,7 @@ function createTools(ctx: ServerHttpContext, user: UserProfile, origin: string) 
   });
 
   server.registerTool("folio_list_docs", {
-    description: "List visible documents in a Folio space. Defaults to the signed-in member's space. Use owner '__shared__' for shared documents.",
+    description: "List visible documents in a Folio space. Defaults to the signed-in member's space. Use owner 'public' for the shared team knowledge base, or '__shared__' for documents shared from other members' spaces.",
     inputSchema: { owner: identifier.optional(), offset: offsetInput, limit: z.number().int().min(1).max(100).optional() },
     annotations
   }, async ({ owner, offset = 0, limit = 50 }) => {
@@ -78,7 +78,11 @@ function createTools(ctx: ServerHttpContext, user: UserProfile, origin: string) 
     const docId = await ctx.resolveDocId(doc_ref);
     const meta = docId ? await ctx.store.readRawMeta(docId) : null;
     const role = meta ? AuthDatabase.resolveEffectiveRole(user, meta) : "none";
-    const doc = docId && AuthDatabase.hasRole(role, "viewer") ? await ctx.store.getDocument(docId) : null;
+    const canRead = Boolean(docId && AuthDatabase.hasRole(role, "viewer"));
+    if (canRead && docId && ctx.collabHub.hasActiveRoom(docId)) {
+      await ctx.collabHub.flushRoom(docId);
+    }
+    const doc = canRead && docId ? await ctx.store.getDocument(docId) : null;
     if (!doc || !AuthDatabase.hasRole(AuthDatabase.resolveEffectiveRole(user, doc.meta), "viewer")) {
       return { ...result({ code: "NOT_FOUND", message: "文档不存在或当前账号无权读取。" }), isError: true };
     }
@@ -106,7 +110,7 @@ export async function registerFolioMcp(app: FastifyInstance, ctx: ServerHttpCont
   permittedOrigins.delete("null");
 
   await app.register(async (scope) => {
-    const db = new McpOAuthStore(ctx.store.rootDir);
+    const db = new McpOAuthStore(ctx.authDb.getDatabase());
     scope.addHook("onRequest", async (request, reply) => {
       if (request.headers.host !== publicUrl.host) return reply.code(403).send({ error: "Invalid Host" });
       if (request.headers.origin && !permittedOrigins.has(request.headers.origin)) {

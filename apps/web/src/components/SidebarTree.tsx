@@ -475,21 +475,12 @@ export function SidebarTree(props: SidebarTreeProps) {
     };
   }, [contextMenu]);
 
-  const clampMenuPos = (rawX: number, rawY: number, menuHeight = 320) => {
-    const menuWidth = 204;
-    const x = Math.min(Math.max(8, rawX), Math.max(8, window.innerWidth - menuWidth - 8));
-    const y = Math.min(Math.max(8, rawY), Math.max(8, window.innerHeight - menuHeight - 8));
-    return { x, y };
-  };
-
   const openTreeDocMenu = (rawX: number, rawY: number, doc: TreeItemSummary, depth: number) => {
-    const { x, y } = clampMenuPos(rawX, rawY, 340);
-    setContextMenu({ kind: "tree-doc", x, y, doc, depth });
+    setContextMenu({ kind: "tree-doc", x: rawX, y: rawY, doc, depth });
   };
 
   const openFavoriteDocMenu = (rawX: number, rawY: number, doc: FavoriteDocEntry) => {
-    const { x, y } = clampMenuPos(rawX, rawY, 240);
-    setContextMenu({ kind: "favorite-doc", x, y, doc });
+    setContextMenu({ kind: "favorite-doc", x: rawX, y: rawY, doc });
   };
 
   const openCreateMenu = (
@@ -498,8 +489,7 @@ export function SidebarTree(props: SidebarTreeProps) {
     parentId: string | null,
     parentTitle: string | null
   ) => {
-    const { x, y } = clampMenuPos(rawX, rawY, 120);
-    setContextMenu({ kind: "create-popover", x, y, parentId, parentTitle });
+    setContextMenu({ kind: "create-popover", x: rawX, y: rawY, parentId, parentTitle });
   };
 
   const contextTargetDocId =
@@ -678,8 +668,7 @@ export function SidebarTree(props: SidebarTreeProps) {
         onScroll={handleTreeScroll}
         onContextMenu={(event) => {
           event.preventDefault();
-          const { x, y } = clampMenuPos(event.clientX, event.clientY, 160);
-          setContextMenu({ kind: "tree-blank", x, y });
+          setContextMenu({ kind: "tree-blank", x: event.clientX, y: event.clientY });
         }}
         onDragOver={(event) => {
           if (draggingDocId) {

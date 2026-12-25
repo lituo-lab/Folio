@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import {
   AlignCenter,
@@ -38,6 +38,7 @@ import {
 } from "../editor/blockCopyUtils";
 import { copyTextWithFallback } from "../utils/clipboard";
 import { extractSelectedMarkdownWithLatex } from "../editor/mathCopy";
+import { computeMenuPosition } from "../utils/menuPosition";
 import { FOLIO_OPEN_LINK_EDITOR_EVENT } from "./LinkHoverPopover";
 
 interface EditorContextMenuProps {
@@ -109,13 +110,6 @@ const TABLE_SWATCHES = [
   { label: "浅红", color: "#fef2f2", hex: "#fecaca" }
 ];
 
-function clampPosition(rawX: number, rawY: number, approxHeight: number): { x: number; y: number } {
-  const width = 224;
-  const x = Math.min(Math.max(8, rawX), Math.max(8, window.innerWidth - width - 8));
-  const y = Math.min(Math.max(8, rawY), Math.max(8, window.innerHeight - approxHeight - 8));
-  return { x, y };
-}
-
 function findNodePosByType(
   editor: Editor,
   domEl: HTMLElement,
@@ -146,6 +140,14 @@ function findNodePosByType(
 export function EditorContextMenu(props: EditorContextMenuProps) {
   const { editor, mode, surfaceRef, onPreviewImage, onQuickFootnoteAt, onNotice, onError } = props;
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [menuPos, setMenuPos] = useState({ x: 0, y: 0 });
+
+  useLayoutEffect(() => {
+    if (!menu || !menuRef.current) return;
+    const rect = menuRef.current.getBoundingClientRect();
+    setMenuPos(computeMenuPosition(menu.x, menu.y, rect.width, rect.height));
+  }, [menu]);
 
   useEffect(() => {
     setMenu(null);
@@ -220,11 +222,10 @@ export function EditorContextMenu(props: EditorContextMenuProps) {
           const imgEl = imgWrap.querySelector<HTMLImageElement>("img");
           if (nodePos !== null && imgEl) {
             event.preventDefault();
-            const { x, y } = clampPosition(event.clientX, event.clientY, 160);
             setMenu({
               kind: "image",
-              x,
-              y,
+              x: event.clientX,
+              y: event.clientY,
               src: imgEl.getAttribute("src") || "",
               alt: imgEl.getAttribute("alt") || "",
               nodePos,
@@ -245,8 +246,7 @@ export function EditorContextMenu(props: EditorContextMenuProps) {
         if (nodePos !== null) {
           event.preventDefault();
           const latex = mathEl.getAttribute("data-latex") || "";
-          const { x, y } = clampPosition(event.clientX, event.clientY, 170);
-          setMenu({ kind: "math", x, y, isBlock, latex, nodePos, mathEl });
+          setMenu({ kind: "math", x: event.clientX, y: event.clientY, isBlock, latex, nodePos, mathEl });
           return;
         }
       }
@@ -258,11 +258,10 @@ export function EditorContextMenu(props: EditorContextMenuProps) {
         const imgEl = imgWrap.querySelector<HTMLImageElement>("img");
         if (nodePos !== null && imgEl) {
           event.preventDefault();
-          const { x, y } = clampPosition(event.clientX, event.clientY, 270);
           setMenu({
             kind: "image",
-            x,
-            y,
+            x: event.clientX,
+            y: event.clientY,
             src: imgEl.getAttribute("src") || "",
             alt: imgEl.getAttribute("alt") || "",
             nodePos,
@@ -279,11 +278,10 @@ export function EditorContextMenu(props: EditorContextMenuProps) {
         if (nodePos !== null) {
           event.preventDefault();
           const node = editor.state.doc.nodeAt(nodePos);
-          const { x, y } = clampPosition(event.clientX, event.clientY, 210);
           setMenu({
             kind: "code",
-            x,
-            y,
+            x: event.clientX,
+            y: event.clientY,
             codeText: node?.textContent ?? "",
             codeEl,
             nodePos
@@ -302,8 +300,7 @@ export function EditorContextMenu(props: EditorContextMenuProps) {
             editor.chain().focus().setTextSelection(pos + 1).extendMarkRange("link").run();
             const { from, to } = editor.state.selection;
             event.preventDefault();
-            const { x, y } = clampPosition(event.clientX, event.clientY, 200);
-            setMenu({ kind: "link", x, y, href, from, to });
+            setMenu({ kind: "link", x: event.clientX, y: event.clientY, href, from, to });
             return;
           } catch {
             // fall through
@@ -322,8 +319,7 @@ export function EditorContextMenu(props: EditorContextMenuProps) {
           editor.chain().focus().setTextSelection(coordsPos.pos).run();
         }
         event.preventDefault();
-        const { x, y } = clampPosition(event.clientX, event.clientY, 390);
-        setMenu({ kind: "table", x, y, tableEl });
+        setMenu({ kind: "table", x: event.clientX, y: event.clientY, tableEl });
         return;
       }
 
@@ -336,8 +332,7 @@ export function EditorContextMenu(props: EditorContextMenuProps) {
       if (selInfo) {
         editor.chain().focus().setTextSelection({ from: selInfo.from, to: selInfo.to }).run();
           event.preventDefault();
-          const { x, y } = clampPosition(event.clientX, event.clientY, 220);
-          setMenu({ kind: "selection", x, y, ...selInfo });
+          setMenu({ kind: "selection", x: event.clientX, y: event.clientY, ...selInfo });
           return;
       }
 
@@ -430,8 +425,9 @@ export function EditorContextMenu(props: EditorContextMenuProps) {
 
   return (
     <div
+      ref={menuRef}
       className="sidebar-context-menu editor-context-menu"
-      style={{ top: `${menu.y}px`, left: `${menu.x}px` }}
+      style={{ top: `${menuPos.y}px`, left: `${menuPos.x}px` }}
       role="menu"
       onMouseDown={(event) => event.preventDefault()}
       onContextMenu={(event) => event.preventDefault()}

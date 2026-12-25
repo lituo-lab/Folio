@@ -10,6 +10,7 @@ import { test } from "node:test";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_DIR = path.resolve(__dirname, "..");
 const { AuthDatabase } = await import(path.join(PROJECT_DIR, "apps/server/dist/authDb.js"));
+const { McpOAuthStore } = await import(path.join(PROJECT_DIR, "apps/server/dist/mcp/oauthStore.js"));
 const { WorkspaceStore } = await import(path.join(PROJECT_DIR, "apps/server/dist/workspaceStore.js"));
 const { serializeDocToMarkdown } = await import(path.join(PROJECT_DIR, "packages/shared/dist/index.js"));
 
@@ -89,4 +90,69 @@ test("serializeDocToMarkdown preserves inline/block math and footnotes cleanly",
   });
   assert.ok(md.includes("$E = mc^2$"));
   assert.ok(md.includes("$$\nJ = \\int_0^T x^2 dt\n$$"));
+});
+
+test("McpOAuthStore shares AuthDatabase, isolates pending quota, and enforces atomic code exchange", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "folio-unit-mcp-"));
+  try {
+    const authDb = new AuthDatabase(tmpDir);
+    const { token: session } = authDb.createSession("admin");
+    const oauth = new McpOAuthStore(authDb.getDatabase());
+
+    const verifier = "verifier_abcdefghijklmnopqrstuvwxyz_0123456789_ABC";
+    const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+    const client = oauth.register("Test Client", ["http://127.0.0.1/callback"]);
+    assert.ok(client && client.id);
+
+    const code = oauth.issueCode(
+      "admin",
+      session,
+      client.id,
+      "http://127.0.0.1:43210/callback",
+      challenge,
+      "https://folio.example.com/mcp"
+    );
+    const accessToken = oauth.exchange(
+      code,
+      client.id,
+      "http://127.0.0.1:43210/callback",
+      verifier,
+      "https://folio.example.com/mcp"
+    );
+    assert.ok(accessToken);
+    assert.equal(oauth.userId(accessToken, "https://folio.example.com/mcp"), "admin");
+    assert.equal(oauth.userId(accessToken, "https://other.example.com/mcp"), undefined);
+
+    // Code replay must fail
+    const replay = oauth.exchange(
+      code,
+      client.id,
+      "http://127.0.0.1:43210/callback",
+      verifier,
+      "https://folio.example.com/mcp"
+    );
+    assert.equal(replay, null);
+
+    // Pending (authorized=0) cap must never block once 500 pending rows exist, while existing authorized stays intact
+    const insertPending = authDb.getDatabase().prepare(
+      "INSERT INTO mcp_clients (id, name, redirects, expires, authorized) VALUES (?, ?, ?, ?, 0)"
+    );
+    for (let i = 0; i < 500; i += 1) {
+      insertPending.run(`pending_${i}`, "Spam", '["http://127.0.0.1/cb"]', Date.now() + 60_000);
+    }
+    const blocked = oauth.register("Blocked Pending", ["http://127.0.0.1/cb"]);
+    assert.equal(blocked, null);
+    assert.equal(oauth.userId(accessToken, "https://folio.example.com/mcp"), "admin");
+
+    const grants = oauth.activeGrants("admin");
+    assert.equal(grants.length, 1);
+    oauth.revoke("admin", grants[0].id);
+    assert.equal(oauth.userId(accessToken, "https://folio.example.com/mcp"), undefined);
+
+    // close() on non-owning store must leave AuthDatabase connection usable
+    oauth.close();
+    assert.equal(authDb.getSessionUserId(session), "admin");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

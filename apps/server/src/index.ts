@@ -1274,8 +1274,8 @@ async function gracefulShutdown(signal: string): Promise<void> {
   try {
     await collabHub.flushAndShutdown();
     await gitHistory.flush();
-    authDb.walCheckpoint();
     await app.close();
+    authDb.walCheckpoint();
   } finally {
     process.exit(0);
   }

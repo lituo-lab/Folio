@@ -727,50 +727,69 @@ function FolioWorkspace() {
       spaceId: string,
       options?: { historyMode?: "push" | "replace"; userList?: UserProfile[] }
     ) => {
-      await clearPendingSaveTimerAndFlush();
-      setErrorMessage(null);
-      setDeniedInfo(null);
-      activeDocIdRef.current = null;
-      setActiveDoc(null);
-      setTitleDraft("");
-      setOutline([]);
-      activeUserIdRef.current = spaceId;
-      setActiveUserId(spaceId);
-      if (loggedInUserRef.current) {
-        window.localStorage.setItem(`folio.activeUserId.${loggedInUserRef.current.id}`, spaceId);
-      }
-
-      if (spaceId === "__shared__") {
-        const items = await fetchTree("__shared__");
-        setTreeItems(items);
-        setSpaceHome(null);
-        const firstId = findFirstDocId(items);
-        if (firstId) {
-          await loadDocument(firstId, { historyMode: options?.historyMode ?? "replace" });
-        } else {
-          setActiveView("doc");
+      const reqId = ++loadRequestIdRef.current;
+      setDocLoading(true);
+      try {
+        await clearPendingSaveTimerAndFlush();
+        if (reqId !== loadRequestIdRef.current) return;
+        setErrorMessage(null);
+        setDeniedInfo(null);
+        activeUserIdRef.current = spaceId;
+        setActiveUserId(spaceId);
+        if (loggedInUserRef.current) {
+          window.localStorage.setItem(`folio.activeUserId.${loggedInUserRef.current.id}`, spaceId);
         }
-        return;
-      }
 
-      const [items, homeResult] = await Promise.all([
-        fetchTree(spaceId),
-        fetchSpaceHome(spaceId).catch((err) => err as Error)
-      ]);
-      setTreeItems(items);
-      if (homeResult instanceof Error) {
-        setSpaceHome(null);
-        setActiveView("denied");
-        setDeniedInfo({ ref: `/${spaceId}`, message: homeResult.message });
-        return;
-      }
-      setSpaceHome(homeResult);
-      setActiveView("home");
-      const targetPath = `/${encodeURIComponent(homeResult.owner.username)}`;
-      if (options?.historyMode === "push" && window.location.pathname !== targetPath) {
-        window.history.pushState(null, "", targetPath);
-      } else {
-        window.history.replaceState(null, "", targetPath);
+        if (spaceId === "__shared__") {
+          const items = await fetchTree("__shared__");
+          if (reqId !== loadRequestIdRef.current) return;
+          setTreeItems(items);
+          setSpaceHome(null);
+          const firstId = findFirstDocId(items);
+          if (firstId) {
+            await loadDocument(firstId, { historyMode: options?.historyMode ?? "replace", requestId: reqId });
+          } else {
+            activeDocIdRef.current = null;
+            setActiveDoc(null);
+            setTitleDraft("");
+            setOutline([]);
+            setActiveView("doc");
+          }
+          return;
+        }
+
+        const [items, homeResult] = await Promise.all([
+          fetchTree(spaceId),
+          fetchSpaceHome(spaceId).catch((err) => err as Error)
+        ]);
+        if (reqId !== loadRequestIdRef.current) return;
+        setTreeItems(items);
+        if (homeResult instanceof Error) {
+          activeDocIdRef.current = null;
+          setActiveDoc(null);
+          setTitleDraft("");
+          setOutline([]);
+          setSpaceHome(null);
+          setActiveView("denied");
+          setDeniedInfo({ ref: `/${spaceId}`, message: homeResult.message });
+          return;
+        }
+        activeDocIdRef.current = null;
+        setActiveDoc(null);
+        setTitleDraft("");
+        setOutline([]);
+        setSpaceHome(homeResult);
+        setActiveView("home");
+        const targetPath = `/${encodeURIComponent(homeResult.owner.username)}`;
+        if (options?.historyMode === "push" && window.location.pathname !== targetPath) {
+          window.history.pushState(null, "", targetPath);
+        } else {
+          window.history.replaceState(null, "", targetPath);
+        }
+      } finally {
+        if (reqId === loadRequestIdRef.current) {
+          setDocLoading(false);
+        }
       }
     },
     [clearPendingSaveTimerAndFlush, loadDocument]
@@ -1263,8 +1282,23 @@ function FolioWorkspace() {
     if (searchQuery && searchQuery.trim()) {
       pendingSearchJumpRef.current = searchQuery.trim();
     }
+    if (docId === activeDocIdRef.current && activeView === "doc") {
+      if (pendingSearchJumpRef.current) {
+        editorHandleRef.current?.jumpToSearchText(pendingSearchJumpRef.current);
+        pendingSearchJumpRef.current = null;
+      }
+      return;
+    }
+    const requestId = ++loadRequestIdRef.current;
+    const cached = getCachedDoc(docId);
+    if (!cached) {
+      setDocLoading(true);
+    }
     try {
-      const record = await fetchDoc(docId);
+      await clearPendingSaveTimerAndFlush();
+      if (requestId !== loadRequestIdRef.current) return;
+      const record = cached ?? (await awaitInflightOrFetchDoc(docId));
+      if (requestId !== loadRequestIdRef.current) return;
       const owner = record.meta.spaceOwnerId || activeUserIdRef.current;
       if (owner !== activeUserIdRef.current) {
         if (loggedInUser) {
@@ -1272,18 +1306,21 @@ function FolioWorkspace() {
         }
         activeUserIdRef.current = owner;
         setActiveUserId(owner);
-        const items = await fetchTree(owner);
-        setTreeItems(items);
+        void fetchTree(owner)
+          .then((items) => {
+            if (activeUserIdRef.current === owner) {
+              setTreeItems(items);
+            }
+          })
+          .catch(() => {});
       }
-      if (docId === activeDocIdRef.current && activeView === "doc") {
-        if (pendingSearchJumpRef.current) {
-          editorHandleRef.current?.jumpToSearchText(pendingSearchJumpRef.current);
-          pendingSearchJumpRef.current = null;
-        }
-        return;
-      }
-      await handleSelectDoc(docId);
+      await loadDocument(docId, {
+        historyMode: "push",
+        preloadedRecord: record,
+        requestId
+      });
     } catch (error) {
+      if (requestId !== loadRequestIdRef.current) return;
       setActiveDoc(null);
       activeDocIdRef.current = null;
       setActiveView("denied");
@@ -1292,6 +1329,10 @@ function FolioWorkspace() {
         message: error instanceof Error ? error.message : "文档不存在或无访问权限",
         denied: error instanceof DocAccessDeniedError ? error.denied : null
       });
+    } finally {
+      if (requestId === loadRequestIdRef.current) {
+        setDocLoading(false);
+      }
     }
   };
 
@@ -1931,7 +1972,7 @@ function FolioWorkspace() {
               }
             }}
           >
-            {docLoading ? (
+            {docLoading && !((activeView === "doc" && activeDoc) || (activeView === "home" && spaceHome)) ? (
               <div className={`paper-container ${widePage ? "wide-mode" : ""}`}>
                 <div className="doc-skeleton" role="status" aria-label="正在加载文档">
                   <div className="skeleton-line title" />
@@ -1954,7 +1995,7 @@ function FolioWorkspace() {
                 onError={setErrorMessage}
               />
             ) : activeView === "home" && spaceHome ? (
-              <div className={`paper-container ${widePage ? "wide-mode" : ""}`}>
+              <div className={`paper-container ${widePage ? "wide-mode" : ""} ${docLoading ? "is-loading-transition" : ""}`}>
                 <SpaceHomeView
                   home={spaceHome}
                   canCreateInSpace={
@@ -1975,7 +2016,7 @@ function FolioWorkspace() {
                 />
               </div>
             ) : activeDoc ? (
-              <div className={`paper-container ${widePage ? "wide-mode" : ""}`}>
+              <div className={`paper-container ${widePage ? "wide-mode" : ""} ${docLoading ? "is-loading-transition" : ""}`}>
                 {mode === "read" ? (
                   <h1 className="doc-title-input doc-title-readonly">
                     {titleDraft || activeDoc.meta.title || "未命名文档"}
@@ -2037,6 +2078,7 @@ function FolioWorkspace() {
                 })()}
 
                 <FolioEditor
+                  key={`${activeDoc.meta.id}:${docRevisionKey}`}
                   ref={editorHandleRef}
                   docId={activeDoc.meta.id}
                   docNumber={activeDoc.meta.docNumber}

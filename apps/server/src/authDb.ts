@@ -454,6 +454,10 @@ export class AuthDatabase {
     return row?.cnt ?? 0;
   }
 
+  getDatabase(): DatabaseSync {
+    return this.db;
+  }
+
   walCheckpoint(): void {
     try {
       this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
