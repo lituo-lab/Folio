@@ -4,7 +4,7 @@
 
 ## 首发实现
 
-首版把 Streamable HTTP `/mcp` 挂在 Folio 的 Fastify 进程内。启用 `FOLIO_MCP_ORIGIN` 后，成员可从支持 OAuth 授权码、S256 PKCE 和动态客户端注册的客户端连接，由 Folio 网页确认授权。成员可自行授权客户端，权限范围固定为 `folio:read`。每个请求验证令牌和当前 Folio 用户，再按文档 ACL 筛选结果。令牌仅对签发时的 `/mcp` 地址有效，最长有效 8 小时，网页会话失效或在 `/mcp/authorizations` 撤销后立即停止接受该令牌。客户端到期时重新授权。
+首版把 Streamable HTTP `/mcp` 挂在 Folio 的 Fastify 进程内。启用 `FOLIO_MCP_ORIGIN` 后，成员可从支持 OAuth 授权码、S256 PKCE 和动态客户端注册的客户端连接，由 Folio 网页确认授权。成员可自行授权客户端，权限范围固定为 `folio:read`。每个请求验证令牌和当前 Folio 用户，再按文档 ACL 筛选结果。令牌仅对签发时的 `/mcp` 地址有效，默认最长有效 14 天（可通过 `FOLIO_MCP_TOKEN_DAYS` 配置），网页会话失效或在 `/mcp/authorizations` 撤销后立即停止接受该令牌。客户端到期时重新授权。
 
 当前工具为 `folio_search_docs`、`folio_list_docs` 和 `folio_get_doc`。读取工具通过 `nextOffset` 分段返回文本。`format=json` 时，`text` 是序列化后的 ProseMirror JSON 片段，需按顺序拼接后解析。分页期间可用返回的 `revision` 检测文档变化。以下各节中的额外工具、传输形式和授权扩展是后续设计。
 

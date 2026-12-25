@@ -150,7 +150,12 @@ async function issueOAuthAccessToken(baseUrl, sessionCookie, clientId, redirectU
   });
   assert(tokenRes.status === 200, `token status=${tokenRes.status}`);
   const tokenJson = await tokenRes.json();
-  assert(tokenJson.access_token && tokenJson.scope === "folio:read", "expected access_token");
+  assert(
+    tokenJson.access_token &&
+      tokenJson.scope === "folio:read" &&
+      tokenJson.expires_in === 14 * 24 * 60 * 60,
+    `unexpected token payload: ${JSON.stringify(tokenJson)}`
+  );
 
   // Replay with same authorization code MUST be rejected
   const replayRes = await fetch(`${baseUrl}/mcp/oauth/token`, {
@@ -545,7 +550,7 @@ async function main() {
     })()`);
     assert(
       !ironCheck.htmlOv && !ironCheck.bodyOv && ironCheck.titleMb === "24px" &&
-      ironCheck.paperMaxW === "960px" && ironCheck.pmMinH === "0px" && ironCheck.editable === "true",
+      ironCheck.paperMaxW === "1440px" && ironCheck.pmMinH === "0px" && ironCheck.editable === "true",
       `layout iron rules or edit mode failed: ${JSON.stringify(ironCheck)}`
     );
     console.log("M9-6. Smooth doc switch (zero blank flash), layout iron rules & edit mode OK");

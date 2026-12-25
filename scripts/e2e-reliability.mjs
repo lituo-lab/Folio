@@ -354,7 +354,7 @@ async function runPlaywrightChecks(baseUrl, adminToken, targetDocNumber) {
     });
     assert(!ironRules.htmlOverflow && !ironRules.bodyOverflow, "no double scrollbar");
     assert(ironRules.titleMb === "24px", `titleMb=${ironRules.titleMb}`);
-    assert(ironRules.paperMaxW === "960px", `paperMaxW=${ironRules.paperMaxW}`);
+    assert(ironRules.paperMaxW === "1440px", `paperMaxW=${ironRules.paperMaxW}`);
     assert(ironRules.paperRectW >= 900, `paper-container must stretch to full container width, got ${ironRules.paperRectW}`);
     assert(ironRules.pmMinH === "0px", `pmMinH=${ironRules.pmMinH}`);
     assert(ironRules.bodyHasDraft, "recovered draft text must be rendered");

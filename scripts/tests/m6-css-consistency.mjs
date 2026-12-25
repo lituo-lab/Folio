@@ -127,22 +127,22 @@ async function main() {
       assert(iron.sidebarBg === "rgb(254, 254, 254)", `sidebarBg=${iron.sidebarBg}`);
       assert(iron.sidebarBorderRight === "rgb(233, 235, 239)", `sidebarBorderRight=${iron.sidebarBorderRight}`);
       assert(iron.titleMb === "24px", `titleMb=${iron.titleMb}`);
-      assert(iron.titleWeight === "500", `titleWeight=${iron.titleWeight}`);
-      assert(iron.paperMaxW === "960px", `paperMaxW=${iron.paperMaxW}`);
+      assert(iron.titleWeight === "600", `titleWeight=${iron.titleWeight}`);
+      assert(iron.paperMaxW === "1440px", `paperMaxW=${iron.paperMaxW}`);
       assert(iron.pmMinH === "0px", `pmMinH=${iron.pmMinH}`);
-      assert(iron.pmFontSize === "15px" && iron.pmLineHeight === "25px", `typography mismatch: ${JSON.stringify(iron)}`);
+      assert(iron.pmFontSize === "15px" && iron.pmLineHeight === "27px", `typography mismatch: ${JSON.stringify(iron)}`);
 
-      // Toggle wide page (960px -> 1440px -> 960px)
-      await page.click('button[aria-label="更多操作"]');
-      await page.click('.topbar-more-menu button:has-text("宽屏页宽")');
-      await page.waitForTimeout(300);
-      const wideMaxW = await page.evaluate(() => getComputedStyle(document.querySelector(".paper-container")).maxWidth);
-      assert(wideMaxW === "1440px", `expected wide-mode 1440px, got ${wideMaxW}`);
+      // Toggle wide page (default 1440px -> 960px -> 1440px)
       await page.click('button[aria-label="更多操作"]');
       await page.click('.topbar-more-menu button:has-text("切回标准页宽")');
       await page.waitForTimeout(300);
       const stdMaxW = await page.evaluate(() => getComputedStyle(document.querySelector(".paper-container")).maxWidth);
       assert(stdMaxW === "960px", `expected standard 960px, got ${stdMaxW}`);
+      await page.click('button[aria-label="更多操作"]');
+      await page.click('.topbar-more-menu button:has-text("宽屏页宽")');
+      await page.waitForTimeout(300);
+      const wideMaxW = await page.evaluate(() => getComputedStyle(document.querySelector(".paper-container")).maxWidth);
+      assert(wideMaxW === "1440px", `expected wide-mode 1440px, got ${wideMaxW}`);
       console.log("M6-2. All 6 desktop layout iron rules & 960/1440 wide toggle OK");
 
       // 4. Right drawer only shows Comments & History (no doc.md tab) + lightweight create popover

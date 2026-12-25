@@ -4,7 +4,12 @@ import { DatabaseSync } from "node:sqlite";
 
 export const oauthSecret = () => randomBytes(32).toString("base64url");
 const digest = (secret: string) => createHash("sha256").update(secret).digest("base64url");
-export const ACCESS_TTL = 8 * 60 * 60;
+const RAW_MCP_TOKEN_DAYS = Number(process.env.FOLIO_MCP_TOKEN_DAYS || 14);
+export const MCP_TOKEN_TTL_DAYS =
+  Number.isFinite(RAW_MCP_TOKEN_DAYS) && RAW_MCP_TOKEN_DAYS >= 1 && RAW_MCP_TOKEN_DAYS <= 365
+    ? Math.floor(RAW_MCP_TOKEN_DAYS)
+    : 14;
+export const ACCESS_TTL = MCP_TOKEN_TTL_DAYS * 24 * 60 * 60;
 const PENDING_CLIENT_TTL_MS = 2 * 60 * 60 * 1000;
 const AUTHORIZED_CLIENT_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_PENDING_CLIENTS = 500;

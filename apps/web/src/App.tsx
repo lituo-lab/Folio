@@ -174,7 +174,13 @@ function FolioWorkspace() {
     }
   });
   const [rightRailOpen, setRightRailOpen] = useState(false);
-  const [widePage, setWidePage] = useState(false);
+  const [widePage, setWidePage] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("folio.widePage") !== "false";
+    } catch {
+      return true;
+    }
+  });
   const [activeEditor, setActiveEditor] = useState<Editor | null>(null);
   const [uploadingAsset, setUploadingAsset] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{
@@ -1792,7 +1798,15 @@ function FolioWorkspace() {
           onToggleMoreMenu={() => setMoreMenuOpen((prev) => !prev)}
           onCloseMoreMenu={() => setMoreMenuOpen(false)}
           onToggleFavorite={handleToggleFavorite}
-          onToggleWidePage={() => setWidePage((prev) => !prev)}
+          onToggleWidePage={() =>
+            setWidePage((prev) => {
+              const next = !prev;
+              try {
+                window.localStorage.setItem("folio.widePage", String(next));
+              } catch {}
+              return next;
+            })
+          }
           onExportPureMarkdown={handleExportPureMarkdown}
           onExportMarkdown={handleExportMarkdown}
           onPrint={() => window.print()}

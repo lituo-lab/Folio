@@ -134,7 +134,7 @@ async function main() {
       const cs = getComputedStyle(el);
       return { border: cs.borderTopWidth, color: cs.color };
     })()`);
-    assert(inlineStyle.border === "0px" && inlineStyle.color === "rgb(47, 56, 70)", `inline code mismatch: ${JSON.stringify(inlineStyle)}`);
+    assert(inlineStyle.border === "0px" && inlineStyle.color === "rgb(17, 25, 37)", `inline code mismatch: ${JSON.stringify(inlineStyle)}`);
     await chrome.cdp.eval(`document.querySelector(".folio-file-card")?.click()`);
     await waitForSelector(chrome.cdp, ".file-text-code-shell");
     const hlSpans = await chrome.cdp.eval(`document.querySelectorAll(".file-text-pre [class*='hljs-']").length`);
