@@ -10,6 +10,12 @@ import { test } from "node:test";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_DIR = path.resolve(__dirname, "..");
 const { AuthDatabase } = await import(path.join(PROJECT_DIR, "apps/server/dist/authDb.js"));
+const {
+  checkClientDiagRateLimit,
+  listRecentClientDiagEntries,
+  recordClientDiagEntry,
+  sanitizeClientDiagPayload
+} = await import(path.join(PROJECT_DIR, "apps/server/dist/clientDiag.js"));
 const { McpOAuthStore } = await import(path.join(PROJECT_DIR, "apps/server/dist/mcp/oauthStore.js"));
 const { WorkspaceStore } = await import(path.join(PROJECT_DIR, "apps/server/dist/workspaceStore.js"));
 const {
@@ -262,4 +268,45 @@ test("WorkspaceStore rejects reserved system usernames such as mcp, oauth, space
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("clientDiag sanitizes fields, bounds ring buffer, and enforces per-user rate limits", () => {
+  const entry = sanitizeClientDiagPayload(
+    {
+      kind: "main-thread-freeze",
+      hungMs: 4200.56,
+      url: "/page/1039?mode=edit\n\r",
+      docId: "doc_123",
+      mode: "edit",
+      lastPhase: "collab:seed",
+      domNodes: 1500,
+      heapUsedMB: 42.34,
+      trail: ["+10ms doc:select\tfoo", "", "+20ms editor:mount"]
+    },
+    { id: "u_1", username: "lituo" }
+  );
+  assert.equal(entry.kind, "main-thread-freeze");
+  assert.equal(entry.hungMs, 4200.6);
+  assert.equal(entry.url, "/page/1039?mode=edit");
+  assert.deepEqual(entry.trail, ["+10ms doc:select foo", "+20ms editor:mount"]);
+
+  const badEntry = sanitizeClientDiagPayload(
+    { kind: "injected", hungMs: -5 },
+    { id: "u_1", username: "lituo" }
+  );
+  assert.equal(badEntry.kind, "unknown");
+  assert.equal(badEntry.hungMs, 0);
+
+  for (let i = 0; i < 45; i += 1) {
+    recordClientDiagEntry({ ...entry, lastPhase: `phase-${i}` });
+  }
+  const listed = listRecentClientDiagEntries();
+  assert.equal(listed.length, 40);
+  assert.equal(listed[0].lastPhase, "phase-44");
+
+  for (let i = 0; i < 15; i += 1) {
+    assert.equal(checkClientDiagRateLimit("rate_user", 100_000), true);
+  }
+  assert.equal(checkClientDiagRateLimit("rate_user", 100_000), false);
+  assert.equal(checkClientDiagRateLimit("rate_user", 160_001), true);
 });

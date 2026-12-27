@@ -18,6 +18,7 @@ import { WebsocketProvider } from "y-websocket";
 import type { ProseMirrorNode } from "@folio/shared";
 import type { CommentThread } from "@folio/shared";
 import { uploadDocAsset } from "../api";
+import { recordFlightEvent } from "../utils/flightRecorder";
 import { CalloutBlock, InlineTag } from "../editor/calloutAndTags";
 import { FolioCodeBlock } from "../editor/codeBlock";
 import {
@@ -463,6 +464,7 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
       return;
     }
     collabReadyRef.current = false;
+    recordFlightEvent("collab:mount", { docId, rev: docRevisionKey ?? 0 });
     const ydoc = new Y.Doc();
     const protocol = window.location.protocol === "https:" ? "wss" : "ws";
     const wsBaseUrl = `${protocol}://${window.location.host}/collab`;
@@ -540,6 +542,7 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
       if (preSyncDirtyRef.current && activeEd && !activeEd.isDestroyed) {
         pendingPreSyncContentRef.current = activeEd.getJSON() as ProseMirrorNode;
       }
+      recordFlightEvent("collab:promote", { docId, preSync: preSyncDirtyRef.current });
       promoted = true;
       setCollabBundle({ ydoc, provider });
     };
@@ -566,6 +569,7 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
         event.code === 4004 ||
         event.code === 4009
       ) {
+        recordFlightEvent("collab:close", { docId, code: event.code });
         provider.disconnect();
         onCollabRevokedRef.current?.(event.code, event.reason || "Permission revoked");
       }
@@ -608,6 +612,7 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
 
     return () => {
       disposed = true;
+      recordFlightEvent("collab:unmount", { docId });
       if (composeListenerTarget) {
         composeListenerTarget.removeEventListener("compositionend", onCompositionEnd);
         composeListenerTarget = null;
@@ -842,14 +847,48 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
           void uploadAndInsertAssets(files);
           return true;
         },
-        handleKeyDown: (view: { state: { selection: { empty: boolean; from: number } } }, event: KeyboardEvent) => {
+        handleKeyDown: (
+          view: {
+            state: {
+              selection: {
+                empty: boolean;
+                from: number;
+                $from?: { depth: number; parent: { type: { name: string } } };
+              };
+            };
+            composing?: boolean;
+          },
+          event: KeyboardEvent
+        ) => {
           if (!modeRef.current || modeRef.current !== "edit") return false;
-          if ((event.key === "ArrowUp" || event.key === "Backspace") && view.state.selection.empty && view.state.selection.from === 1) {
-            if (event.key === "ArrowUp") {
-              event.preventDefault();
-              onFocusTitleFromStartRef.current?.();
-              return true;
-            }
+          if (
+            event.isComposing ||
+            view.composing ||
+            event.shiftKey ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey
+          ) {
+            return false;
+          }
+          const { selection } = view.state;
+          if (!selection.empty || selection.from !== 1) {
+            return false;
+          }
+          if (event.key === "ArrowUp") {
+            event.preventDefault();
+            onFocusTitleFromStartRef.current?.();
+            return true;
+          }
+          if (
+            event.key === "Backspace" &&
+            selection.$from?.depth === 1 &&
+            (selection.$from.parent.type.name === "paragraph" ||
+              selection.$from.parent.type.name === "heading")
+          ) {
+            event.preventDefault();
+            onFocusTitleFromStartRef.current?.();
+            return true;
           }
           return false;
         }
@@ -960,6 +999,7 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
         reason: "initial-sync",
         preSyncMerged
       });
+      recordFlightEvent("collab:seed", { docId, preSync: preSyncMerged, nodes: editor.state.doc.childCount });
       const { headings, footnotes: nextFootnotes } = extractDocMetadata(editor);
       onOutlineChangeRef.current(headings);
       setFootnotes(nextFootnotes);
@@ -1013,11 +1053,13 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
     if (!editor) {
       return;
     }
+    recordFlightEvent("editor:mount", { docId, collab: Boolean(collabBundle), mode: modeRef.current });
     const { headings, footnotes: nextFootnotes } = extractDocMetadata(editor);
     onOutlineChangeRef.current(headings);
     setFootnotes(nextFootnotes);
     setRelationsDocContent(editor.getJSON() as ProseMirrorNode);
     return () => {
+      recordFlightEvent("editor:cleanup", { docId });
       if (updateDebounceRef.current !== null) {
         window.clearTimeout(updateDebounceRef.current);
         updateDebounceRef.current = null;
@@ -1030,6 +1072,7 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
     if (!editor) {
       return;
     }
+    recordFlightEvent("editor:mode", { docId: docIdRef.current, mode });
     editor.setEditable(mode === "edit", false);
     if (mode === "read") {
       clearTableResizeHandle(editor);

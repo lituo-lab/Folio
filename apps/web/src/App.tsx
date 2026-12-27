@@ -83,6 +83,7 @@ import { DocumentOutlineRail } from "./components/DocumentOutlineRail";
 import { ImageLightbox, type LightboxImageItem } from "./components/ImageLightbox";
 import { SearchModal, type FavoriteDocEntry } from "./components/SearchModal";
 import { CommentsPanel, type PendingCommentDraft } from "./components/CommentsPanel";
+import { recordFlightEvent, setFlightContext } from "./utils/flightRecorder";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { SnapshotPreviewModal } from "./components/SnapshotPreviewModal";
@@ -424,6 +425,10 @@ function FolioWorkspace() {
   }, [activeDoc, activeView, canEditActiveDoc, mode]);
 
   useEffect(() => {
+    setFlightContext({ docId: activeDoc?.meta.id ?? "", mode });
+  }, [activeDoc?.meta.id, mode]);
+
+  useEffect(() => {
     if (activeView === "home" && spaceHome) {
       const label =
         spaceHome.owner.spaceType === "public"
@@ -615,6 +620,7 @@ function FolioWorkspace() {
     ) => {
       const reqId = options?.requestId ?? ++loadRequestIdRef.current;
       const cachedRecord = options?.preloadedRecord ?? getCachedDoc(docId);
+      recordFlightEvent("doc:load", { ref: docId, cached: Boolean(cachedRecord) });
       if (!cachedRecord) {
         setDocLoading(true);
       }
@@ -628,6 +634,7 @@ function FolioWorkspace() {
           applyOptions?: { deferDraftCheck?: boolean }
         ) => {
           setCachedDoc(record);
+          recordFlightEvent("doc:apply", { docId: record.meta.id, num: record.meta.docNumber });
           activeDocIdRef.current = record.meta.id;
           activeDocTitleRef.current = record.meta.title;
           activeDocRevisionRef.current = record.meta.revision ?? 1;
@@ -755,6 +762,7 @@ function FolioWorkspace() {
       options?: { historyMode?: "push" | "replace"; userList?: UserProfile[] }
     ) => {
       const reqId = ++loadRequestIdRef.current;
+      recordFlightEvent("nav:spaceHome", { spaceId });
       setDocLoading(true);
       try {
         await clearPendingSaveTimerAndFlush();
@@ -1151,6 +1159,7 @@ function FolioWorkspace() {
     if (docId === activeDocIdRef.current && activeView === "doc") {
       return;
     }
+    recordFlightEvent("doc:select", { docId });
     const requestId = ++loadRequestIdRef.current;
     if (!getCachedDoc(docId)) {
       if (activeDocIdRef.current) {
@@ -1485,6 +1494,11 @@ function FolioWorkspace() {
       if (status.reason === "awareness") {
         return;
       }
+      recordFlightEvent("collab:status", {
+        reason: status.reason ?? "status",
+        connected: status.connected,
+        synced: status.synced
+      });
 
       if (status.connected && status.synced) {
         if (status.reason === "initial-sync") {

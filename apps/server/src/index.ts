@@ -23,6 +23,12 @@ import { registerAuthRoutes } from "./routes/authRoutes.js";
 import { registerShareRoutes } from "./routes/shareRoutes.js";
 import { registerSpaceAndPermissionRoutes } from "./routes/spaceAndPermissionRoutes.js";
 import { RevisionConflictError, WorkspaceStore } from "./workspaceStore.js";
+import {
+  checkClientDiagRateLimit,
+  listRecentClientDiagEntries,
+  recordClientDiagEntry,
+  sanitizeClientDiagPayload
+} from "./clientDiag.js";
 import { buildZipBuffer, type ZipEntryInput } from "./zipBuilder.js";
 import { serializeDocToMarkdown } from "@folio/shared";
 import { readdir, readFile } from "node:fs/promises";
@@ -206,6 +212,32 @@ app.post("/api/admin/flush", async (request, reply) => {
     collab: collabHub.getStats(),
     git: gitHistory.getHealth()
   };
+});
+
+app.post(
+  "/api/client-diag",
+  { config: { rawBody: false }, bodyLimit: 32 * 1024 },
+  async (request, reply) => {
+    const actor = await resolveRequestUser(request);
+    if (!actor) {
+      return reply.code(401).send({ error: "请先登录" });
+    }
+    if (!checkClientDiagRateLimit(actor.id)) {
+      return reply.code(429).send({ error: "Too many diagnostic reports" });
+    }
+    const entry = sanitizeClientDiagPayload(request.body, actor);
+    recordClientDiagEntry(entry);
+    app.log.warn({ clientDiag: entry }, "Client main-thread diagnostic");
+    return { ok: true };
+  }
+);
+
+app.get("/api/admin/client-diag", async (request, reply) => {
+  const actor = await resolveRequestUser(request);
+  if (!actor || actor.role !== "admin") {
+    return reply.code(403).send({ error: "仅管理员可查看诊断日志" });
+  }
+  return { items: listRecentClientDiagEntries() };
 });
 
 app.get<{ Querystring: { owner?: string } }>("/api/tree", async (request, reply) => {

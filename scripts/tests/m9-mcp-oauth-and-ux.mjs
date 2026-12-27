@@ -1204,6 +1204,162 @@ async function main() {
         rapidSwitchRes.body.includes("SMOKE_BODY_6_CONTENT"),
       `rapid doc switching in edit mode failed: ${JSON.stringify(rapidSwitchRes)}`
     );
+
+    // M9-11: Backspace at body start (from=1 plain paragraph) jumps to end of title; heading Backspace unwraps first; Worker blackbox reports freeze
+    await chrome.cdp.eval(`(() => {
+      const pm = document.querySelector(".ProseMirror");
+      const firstP = pm?.querySelector("p");
+      pm?.focus();
+      if (firstP) {
+        const range = document.createRange();
+        range.setStart(firstP.firstChild || firstP, 0);
+        range.collapse(true);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    })()`);
+    await sleep(60);
+    await chrome.cdp.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Backspace",
+      code: "Backspace",
+      windowsVirtualKeyCode: 8,
+      nativeVirtualKeyCode: 8
+    });
+    await chrome.cdp.send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: "Backspace",
+      code: "Backspace",
+      windowsVirtualKeyCode: 8,
+      nativeVirtualKeyCode: 8
+    });
+    await sleep(80);
+    const backToTitleRes = await chrome.cdp.eval(`(() => {
+      const input = document.querySelector("input.doc-title-input");
+      return {
+        isTitleFocused: document.activeElement === input,
+        titleVal: input?.value || "",
+        selStart: input?.selectionStart ?? -1,
+        selEnd: input?.selectionEnd ?? -1,
+        bodyText: document.querySelector(".ProseMirror")?.textContent || ""
+      };
+    })()`);
+    assert(
+      backToTitleRes.isTitleFocused &&
+        backToTitleRes.titleVal === "Sidebar Item 6" &&
+        backToTitleRes.selStart === backToTitleRes.titleVal.length &&
+        backToTitleRes.selEnd === backToTitleRes.titleVal.length &&
+        backToTitleRes.bodyText.includes("SMOKE_BODY_6_CONTENT"),
+      `Backspace at body start failed to jump cleanly to title end: ${JSON.stringify(backToTitleRes)}`
+    );
+
+    // ArrowDown returns to body start; toggle bullet list -> first Backspace unwraps list, second jumps to title end
+    await chrome.cdp.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "ArrowDown",
+      code: "ArrowDown",
+      windowsVirtualKeyCode: 40,
+      nativeVirtualKeyCode: 40
+    });
+    await chrome.cdp.send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: "ArrowDown",
+      code: "ArrowDown",
+      windowsVirtualKeyCode: 40,
+      nativeVirtualKeyCode: 40
+    });
+    await sleep(80);
+    await chrome.cdp.eval(`document.querySelector('.folio-top-formatbar button[data-tip="无序列表"]')?.click()`);
+    await sleep(100);
+    const hasListBeforeBackspace = await chrome.cdp.eval(`Boolean(document.querySelector(".ProseMirror ul li"))`);
+    assert(hasListBeforeBackspace, "expected bullet list before Backspace unwrap check");
+    await chrome.cdp.eval(`(() => {
+      const liP = document.querySelector(".ProseMirror ul li p") || document.querySelector(".ProseMirror ul li");
+      if (liP) {
+        const range = document.createRange();
+        range.setStart(liP.firstChild || liP, 0);
+        range.collapse(true);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    })()`);
+    await sleep(50);
+    await chrome.cdp.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Backspace",
+      code: "Backspace",
+      windowsVirtualKeyCode: 8,
+      nativeVirtualKeyCode: 8
+    });
+    await chrome.cdp.send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: "Backspace",
+      code: "Backspace",
+      windowsVirtualKeyCode: 8,
+      nativeVirtualKeyCode: 8
+    });
+    await sleep(80);
+    const unwrapListState = await chrome.cdp.eval(`({
+      hasList: Boolean(document.querySelector(".ProseMirror ul li")),
+      isTitleFocused: document.activeElement === document.querySelector("input.doc-title-input")
+    })`);
+    assert(
+      !unwrapListState.hasList && !unwrapListState.isTitleFocused,
+      `Backspace on list item start should unwrap list before jumping to title: ${JSON.stringify(unwrapListState)}`
+    );
+    await chrome.cdp.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Backspace",
+      code: "Backspace",
+      windowsVirtualKeyCode: 8,
+      nativeVirtualKeyCode: 8
+    });
+    await chrome.cdp.send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: "Backspace",
+      code: "Backspace",
+      windowsVirtualKeyCode: 8,
+      nativeVirtualKeyCode: 8
+    });
+    await sleep(80);
+    const secondBackspaceFocus = await chrome.cdp.eval(`document.activeElement === document.querySelector("input.doc-title-input")`);
+    assert(secondBackspaceFocus, "second Backspace after unwrapping list should jump to title end");
+
+    // Verify flightRecorder breadcrumbs + background Worker watchdog uploads main-thread freeze report
+    const unauthDiag = await api(baseUrl, "/api/client-diag", {
+      method: "POST",
+      body: JSON.stringify({ kind: "main-thread-freeze", hungMs: 3000 })
+    });
+    assert(unauthDiag.status === 401, `unauth /api/client-diag must return 401, got ${unauthDiag.status}`);
+    const bobAdminDiag = await api(baseUrl, "/api/admin/client-diag", {}, bobToken);
+    assert(bobAdminDiag.status === 403, `non-admin /api/admin/client-diag must return 403, got ${bobAdminDiag.status}`);
+
+    const preFreezeTrail = await chrome.cdp.eval(`window.__folioDiag?.getTrail() || []`);
+    assert(
+      Array.isArray(preFreezeTrail) && preFreezeTrail.some((line) => line.includes("doc:select")),
+      `flightRecorder missing doc:select trail: ${JSON.stringify(preFreezeTrail)}`
+    );
+    await chrome.cdp.eval(`(() => {
+      const start = performance.now();
+      while (performance.now() - start < 3100) {}
+    })()`);
+    await sleep(350);
+    const diagListRes = await api(baseUrl, "/api/admin/client-diag", {}, adminToken);
+    assert(diagListRes.status === 200, `admin client-diag status=${diagListRes.status}`);
+    const freezeReport = (diagListRes.json?.items || []).find(
+      (item) => item.kind === "main-thread-freeze" && item.userId === "admin"
+    );
+    assert(
+      freezeReport &&
+        freezeReport.hungMs >= 2400 &&
+        Array.isArray(freezeReport.trail) &&
+        freezeReport.trail.length >= 2,
+      `Worker watchdog did not report simulated 3.1s freeze: ${JSON.stringify(diagListRes.json)}`
+    );
+    console.log("M9-11. Backspace body-start -> title end & Worker main-thread freeze blackbox OK");
+
     assert(pageExceptions.length === 0, `unexpected browser exceptions: ${JSON.stringify(pageExceptions)}`);
     chrome.cdp.ws.removeEventListener("message", onRuntimeException);
 
@@ -1276,9 +1432,9 @@ async function main() {
     assert(
       sixCol960.cols === 6 &&
         sixCol960.inlineWidth === "960px" &&
-        sixCol960.tableW > 960 &&
-        Math.abs(sixCol960.tableW - sixCol960.wrapperClientW) <= 4,
-      `6-col 960px table did not fill wide container cleanly: ${JSON.stringify(sixCol960)}`
+        sixCol960.tableW >= 958 &&
+        sixCol960.tableW <= 962,
+      `6-col 960px table did not preserve free inline width: ${JSON.stringify(sixCol960)}`
     );
     assert(
       sixCol1500.cols === 6 &&
@@ -1292,7 +1448,7 @@ async function main() {
         twoCol360.tableW < twoCol360.wrapperClientW - 100,
       `2-col 360px table was unexpectedly forced to 100% width: ${JSON.stringify(twoCol360)}`
     );
-    console.log("M9-10. Shared NodeView editable hook, rapid edit switching, viewer ?mode=edit downgrade, 4+ col table fill & .doc-read-meta polish OK");
+    console.log("M9-10. Shared NodeView editable hook, rapid edit switching, viewer ?mode=edit downgrade, free table width & .doc-read-meta polish OK");
 
     console.log("\nALL M9 REMOTE MCP, OAUTH & UX GATES PASSED.");
   } finally {
