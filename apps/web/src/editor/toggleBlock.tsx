@@ -7,6 +7,7 @@ import {
   type NodeViewProps
 } from "@tiptap/react";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { useEditorEditable } from "./useEditorEditable";
 
 function ToggleBlockView(props: NodeViewProps) {
   const { node, updateAttributes, editor } = props;
@@ -15,18 +16,7 @@ function ToggleBlockView(props: NodeViewProps) {
   const [editingSummary, setEditingSummary] = useState(false);
   const [summaryDraft, setSummaryDraft] = useState(summary);
   const summaryInputRef = useRef<HTMLInputElement | null>(null);
-  const [isEditable, setIsEditable] = useState(editor.isEditable);
-
-  useEffect(() => {
-    const syncEditable = () =>
-      setIsEditable((prev) => (prev === editor.isEditable ? prev : editor.isEditable));
-    syncEditable();
-    const observer = new MutationObserver(syncEditable);
-    observer.observe(editor.view.dom, { attributes: true, attributeFilter: ["contenteditable"] });
-    return () => {
-      observer.disconnect();
-    };
-  }, [editor]);
+  const isEditable = useEditorEditable(editor);
 
   useEffect(() => {
     if (!editingSummary) return;

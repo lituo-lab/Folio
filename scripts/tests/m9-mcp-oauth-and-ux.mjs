@@ -36,6 +36,54 @@ function sha256Base64Url(input) {
   return crypto.createHash("sha256").update(input).digest("base64url");
 }
 
+async function openSecondChromeTab(cdp, cdpPort, url) {
+  const { targetId } = await cdp.send("Target.createTarget", { url });
+  const listRes = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
+  const targets = await listRes.json();
+  const target = targets.find((item) => item.id === targetId);
+  assert(target?.webSocketDebuggerUrl, `missing webSocketDebuggerUrl for target ${targetId}`);
+  const ws = new WebSocketCtor(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.once("open", resolve);
+    ws.once("error", reject);
+  });
+  let nextId = 1;
+  const pending = new Map();
+  ws.on("message", (raw) => {
+    const msg = JSON.parse(String(raw));
+    if (!msg.id) return;
+    const entry = pending.get(msg.id);
+    if (!entry) return;
+    pending.delete(msg.id);
+    if (msg.error) entry.reject(new Error(msg.error.message));
+    else entry.resolve(msg.result);
+  });
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  await send("Runtime.enable");
+  await send("Page.enable");
+  const evalExpr = async (expression) => {
+    const res = await send("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    if (res.exceptionDetails) {
+      throw new Error(`Tab2 eval error: ${JSON.stringify(res.exceptionDetails)}`);
+    }
+    return res.result?.value;
+  };
+  const close = async () => {
+    try { ws.close(); } catch {}
+    try { await cdp.send("Target.closeTarget", { targetId }); } catch {}
+  };
+  return { targetId, send, eval: evalExpr, close };
+}
+
 function connectCollab(wsUrl, token) {
   return new Promise((resolve, reject) => {
     const ydoc = new Y.Doc();
@@ -231,6 +279,8 @@ async function main() {
     });
     assert(regBob.status === 201 && regBob.json?.token, "register bob");
     const bobToken = regBob.json.token;
+    const bobUser = regBob.json.user;
+    assert(bobUser?.id, "bob user id");
 
     const alicePrivate = (await api(baseUrl, "/api/docs", {
       method: "POST",
@@ -836,6 +886,287 @@ async function main() {
       `recovered offline content did not persist cleanly: ${JSON.stringify(afterRecoverReload)}`
     );
     console.log("M9-8. Real offline draft banner + recovery sync persistence OK");
+
+    // M9-9: Direct /page/<num>?mode=edit retains edit mode on direct nav + reload, and dual-tab WS collab sync works with disableBc=true
+    const pageExceptions = [];
+    const onRuntimeException = (ev) => {
+      try {
+        const msg = JSON.parse(String(ev.data));
+        if (msg.method === "Runtime.exceptionThrown") {
+          pageExceptions.push(msg.params?.exceptionDetails?.text || "exception");
+        }
+      } catch {}
+    };
+    chrome.cdp.ws.addEventListener("message", onRuntimeException);
+
+    const richDoc = (await api(baseUrl, "/api/docs", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "EditMode和NodeView回归",
+        content: {
+          type: "doc",
+          content: [
+            { type: "paragraph", content: [{ type: "text", text: "DIRECT_EDIT_SEED" }] },
+            {
+              type: "callout",
+              attrs: { variant: "info" },
+              content: [{ type: "paragraph", content: [{ type: "text", text: "CALLOUT_NOTE" }] }]
+            },
+            {
+              type: "codeBlock",
+              attrs: { language: "typescript" },
+              content: [{ type: "text", text: "const ok = true;" }]
+            },
+            {
+              type: "toggleBlock",
+              attrs: { summary: "折叠项", open: true },
+              content: [{ type: "paragraph", content: [{ type: "text", text: "TOGGLE_INNER" }] }]
+            },
+            { type: "mathBlock", attrs: { latex: "E = mc^2" } },
+            {
+              type: "paragraph",
+              content: [
+                { type: "mathInline", attrs: { latex: "a^2+b^2" } },
+                { type: "text", text: " INLINE_MATH_TAIL" }
+              ]
+            }
+          ]
+        }
+      })
+    }, adminToken)).json;
+    assert(richDoc?.meta?.id && richDoc?.meta?.docNumber, `create richDoc failed: ${JSON.stringify(richDoc)}`);
+
+    const directEditUrl = `${baseUrl}/page/${richDoc.meta.docNumber}?mode=edit`;
+    await chrome.cdp.send("Page.navigate", { url: directEditUrl });
+    await waitForSelector(chrome.cdp, ".doc-title-input");
+    await waitForSelector(chrome.cdp, '.ProseMirror[contenteditable="true"]');
+    await sleep(500);
+    const directNavState = await chrome.cdp.eval(`({
+      pathname: window.location.pathname,
+      search: window.location.search,
+      editable: document.querySelector(".ProseMirror")?.getAttribute("contenteditable"),
+      titleVal: document.querySelector(".doc-title-input")?.value || "",
+      bodyText: document.querySelector(".ProseMirror")?.textContent || ""
+    })`);
+    assert(
+      directNavState.pathname === `/page/${richDoc.meta.docNumber}` &&
+        directNavState.search === "?mode=edit" &&
+        directNavState.editable === "true" &&
+        directNavState.titleVal === "EditMode和NodeView回归" &&
+        directNavState.bodyText.includes("DIRECT_EDIT_SEED"),
+      `direct ?mode=edit nav failed: ${JSON.stringify(directNavState)}`
+    );
+
+    await chrome.cdp.send("Page.reload", { ignoreCache: false });
+    await waitForSelector(chrome.cdp, ".doc-title-input");
+    await waitForSelector(chrome.cdp, '.ProseMirror[contenteditable="true"]');
+    await sleep(500);
+    const reloadEditState = await chrome.cdp.eval(`({
+      search: window.location.search,
+      editable: document.querySelector(".ProseMirror")?.getAttribute("contenteditable"),
+      bodyText: document.querySelector(".ProseMirror")?.textContent || ""
+    })`);
+    assert(
+      reloadEditState.search === "?mode=edit" &&
+        reloadEditState.editable === "true" &&
+        reloadEditState.bodyText.includes("DIRECT_EDIT_SEED"),
+      `reload ?mode=edit reset unexpectedly: ${JSON.stringify(reloadEditState)}`
+    );
+
+    const tab2 = await openSecondChromeTab(chrome.cdp, 9372, directEditUrl);
+    try {
+      let tab2Ready = false;
+      for (let i = 0; i < 40; i += 1) {
+        const ready = await tab2.eval(`(() => {
+          const pm = document.querySelector(".ProseMirror");
+          return Boolean(
+            document.querySelector(".doc-title-input") &&
+            pm?.getAttribute("contenteditable") === "true" &&
+            (pm.textContent || "").includes("DIRECT_EDIT_SEED")
+          );
+        })()`);
+        if (ready) {
+          tab2Ready = true;
+          break;
+        }
+        await sleep(100);
+      }
+      assert(tab2Ready, "Tab 2 failed to load ?mode=edit document");
+      await sleep(450);
+
+      await chrome.cdp.eval(`(() => {
+        const pm = document.querySelector(".ProseMirror");
+        const p = pm?.querySelector("p") || pm;
+        pm?.focus();
+        if (p) {
+          const range = document.createRange();
+          range.selectNodeContents(p);
+          range.collapse(false);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      })()`);
+      await chrome.cdp.send("Input.insertText", { text: " TAB1_TO_TAB2_WS" });
+
+      let tab2Received = false;
+      for (let i = 0; i < 45; i += 1) {
+        const text = await tab2.eval(`document.querySelector(".ProseMirror")?.textContent || ""`);
+        if (text.includes("TAB1_TO_TAB2_WS")) {
+          tab2Received = true;
+          break;
+        }
+        await sleep(100);
+      }
+      assert(tab2Received, "Tab 2 did not receive Tab 1 WS collab edit (with disableBc=true)");
+
+      await tab2.eval(`(() => {
+        const pm = document.querySelector(".ProseMirror");
+        const p = pm?.querySelector("p") || pm;
+        pm?.focus();
+        if (p) {
+          const range = document.createRange();
+          range.selectNodeContents(p);
+          range.collapse(false);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      })()`);
+      await tab2.send("Input.insertText", { text: " TAB2_TO_TAB1_WS" });
+
+      let tab1Received = false;
+      for (let i = 0; i < 45; i += 1) {
+        const text = await chrome.cdp.eval(`document.querySelector(".ProseMirror")?.textContent || ""`);
+        if (text.includes("TAB2_TO_TAB1_WS")) {
+          tab1Received = true;
+          break;
+        }
+        await sleep(100);
+      }
+      assert(tab1Received, "Tab 1 did not receive Tab 2 WS collab edit (with disableBc=true)");
+    } finally {
+      await tab2.close();
+    }
+    console.log("M9-9. Direct ?mode=edit persistence & dual-tab WS collab sync (disableBc) OK");
+
+    // M9-10: Shared useEditorEditable NodeView transitions + rapid doc switch in edit mode + viewer ?mode=edit downgrade
+    const mathEditOpened = await chrome.cdp.eval(`(async () => {
+      const counts = {
+        callout: document.querySelectorAll(".folio-callout").length,
+        code: document.querySelectorAll(".ProseMirror pre code").length,
+        toggle: document.querySelectorAll(".folio-toggle-block").length,
+        mathBlock: document.querySelectorAll(".folio-math-block").length,
+        mathInline: document.querySelectorAll(".folio-math-inline").length
+      };
+      const preview = document.querySelector(".folio-math-block .math-block-preview");
+      preview?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 150));
+      return {
+        counts,
+        textareaOpen: Boolean(document.querySelector(".folio-math-block .math-block-textarea"))
+      };
+    })()`);
+    assert(
+      mathEditOpened.counts.callout >= 1 &&
+        mathEditOpened.counts.code >= 1 &&
+        mathEditOpened.counts.toggle >= 1 &&
+        mathEditOpened.counts.mathBlock >= 1 &&
+        mathEditOpened.counts.mathInline >= 1 &&
+        mathEditOpened.textareaOpen,
+      `NodeView math editor failed to open in edit mode: ${JSON.stringify(mathEditOpened)}`
+    );
+
+    const readDowngrade = await chrome.cdp.eval(`(async () => {
+      const readBtn = Array.from(document.querySelectorAll(".mode-switch-btn"))
+        .find((b) => b.textContent.trim() === "浏览");
+      readBtn?.click();
+      await new Promise((r) => setTimeout(r, 250));
+      const preview = document.querySelector(".folio-math-block .math-block-preview");
+      preview?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 120));
+      return {
+        editable: document.querySelector(".ProseMirror")?.getAttribute("contenteditable"),
+        textareaOpenAfterRead: Boolean(document.querySelector(".folio-math-block .math-block-textarea"))
+      };
+    })()`);
+    assert(
+      readDowngrade.editable === "false" && !readDowngrade.textareaOpenAfterRead,
+      `shared useEditorEditable did not exit math editor on edit->read: ${JSON.stringify(readDowngrade)}`
+    );
+
+    const rapidSwitchRes = await chrome.cdp.eval(`(async () => {
+      const editBtn = Array.from(document.querySelectorAll(".mode-switch-btn"))
+        .find((b) => b.textContent.trim() === "编辑");
+      editBtn?.click();
+      await new Promise((r) => setTimeout(r, 200));
+      for (let i = 1; i <= 6; i += 1) {
+        const row = Array.from(document.querySelectorAll(".tree-scroll .tree-row"))
+          .find((el) => el.textContent.includes(\`Sidebar Item \${i}\`));
+        row?.click();
+        await new Promise((r) => setTimeout(r, 90));
+      }
+      for (let i = 0; i < 40; i += 1) {
+        const title = document.querySelector(".doc-title-input")?.value || "";
+        const body = document.querySelector(".ProseMirror")?.textContent || "";
+        if (title.includes("Sidebar Item 6") && body.includes("SMOKE_BODY_6_CONTENT")) {
+          return {
+            ok: true,
+            title,
+            editable: document.querySelector(".ProseMirror")?.getAttribute("contenteditable"),
+            body
+          };
+        }
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      return {
+        ok: false,
+        title: document.querySelector(".doc-title-input")?.value || "",
+        body: document.querySelector(".ProseMirror")?.textContent || ""
+      };
+    })()`);
+    assert(
+      rapidSwitchRes.ok &&
+        rapidSwitchRes.editable === "true" &&
+        rapidSwitchRes.body.includes("SMOKE_BODY_6_CONTENT"),
+      `rapid doc switching in edit mode failed: ${JSON.stringify(rapidSwitchRes)}`
+    );
+    assert(pageExceptions.length === 0, `unexpected browser exceptions: ${JSON.stringify(pageExceptions)}`);
+    chrome.cdp.ws.removeEventListener("message", onRuntimeException);
+
+    // Viewer ACL opening ?mode=edit directly must downgrade cleanly to read and drop ?mode=edit
+    const grantViewer = await api(baseUrl, `/api/docs/${richDoc.meta.id}/permissions`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        visibility: "private",
+        acl: [{ principalId: bobUser.id, role: "viewer" }]
+      })
+    }, adminToken);
+    assert(grantViewer.status === 200, `grant viewer failed: ${grantViewer.status}`);
+    await chrome.cdp.eval(`(async () => {
+      await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: "bob", password: "bobpassword" })
+      });
+    })()`);
+    await chrome.cdp.send("Page.navigate", { url: directEditUrl });
+    await waitForSelector(chrome.cdp, ".doc-title-readonly");
+    await sleep(400);
+    const viewerEditCheck = await chrome.cdp.eval(`({
+      search: window.location.search,
+      hasInputTitle: Boolean(document.querySelector("input.doc-title-input")),
+      readonlyTitle: document.querySelector(".doc-title-readonly")?.textContent || "",
+      editable: document.querySelector(".ProseMirror")?.getAttribute("contenteditable")
+    })`);
+    assert(
+      viewerEditCheck.search === "" &&
+        !viewerEditCheck.hasInputTitle &&
+        viewerEditCheck.readonlyTitle.includes("EditMode和NodeView回归") &&
+        viewerEditCheck.editable === "false",
+      `viewer ?mode=edit was not downgraded cleanly: ${JSON.stringify(viewerEditCheck)}`
+    );
+    console.log("M9-10. Shared NodeView editable hook, rapid edit switching & viewer ?mode=edit downgrade OK");
 
     console.log("\nALL M9 REMOTE MCP, OAUTH & UX GATES PASSED.");
   } finally {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import CodeBlockLowlight, { type CodeBlockLowlightOptions } from "@tiptap/extension-code-block-lowlight";
 import {
   NodeViewContent,
@@ -9,6 +9,7 @@ import {
 import { Check, ChevronDown, ChevronUp, Copy, WrapText } from "lucide-react";
 import { copyTextWithFallback } from "../utils/clipboard";
 import { CODE_LANGUAGE_OPTIONS, sharedLowlight } from "./sharedLowlight";
+import { useEditorEditable } from "./useEditorEditable";
 
 export interface FolioCodeBlockOptions extends CodeBlockLowlightOptions {
   onNotice?: (message: string) => void;
@@ -23,18 +24,7 @@ function CodeBlockView(props: NodeViewProps) {
   const [wrap, setWrap] = useState<boolean>(() => Boolean(node.attrs.wrap ?? false));
   const [copied, setCopied] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [isEditable, setIsEditable] = useState(editor.isEditable);
-
-  useEffect(() => {
-    const syncEditable = () =>
-      setIsEditable((prev) => (prev === editor.isEditable ? prev : editor.isEditable));
-    syncEditable();
-    const observer = new MutationObserver(syncEditable);
-    observer.observe(editor.view.dom, { attributes: true, attributeFilter: ["contenteditable"] });
-    return () => {
-      observer.disconnect();
-    };
-  }, [editor]);
+  const isEditable = useEditorEditable(editor);
 
   const lineCount = Math.max(1, node.textContent.split("\n").length);
   const canCollapse = lineCount > 25;

@@ -3,6 +3,7 @@ import katex from "katex";
 import { InputRule, mergeAttributes, Node } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
 import { focusRightOfBlockPos, measureMathInkRect } from "./blockDeleteGuard";
+import { useEditorEditable } from "./useEditorEditable";
 
 function renderKatexHtml(latex: string, displayMode: boolean, largeInline = false): string {
   const source = latex.trim();
@@ -29,25 +30,17 @@ function MathInlineView(props: NodeViewProps) {
   const large = Boolean(node.attrs.large ?? false);
   const [editing, setEditing] = useState(() => !latex && editor.isEditable);
   const [draft, setDraft] = useState(latex);
-  const [isEditable, setIsEditable] = useState(editor.isEditable);
+  const isEditable = useEditorEditable(editor);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
   useEffect(() => {
-    const syncEditable = () => {
-      const next = editor.isEditable;
-      setIsEditable((prev) => (prev === next ? prev : next));
-      if (!next) {
-        setEditing(false);
-      }
-    };
-    syncEditable();
-    const observer = new MutationObserver(syncEditable);
-    observer.observe(editor.view.dom, { attributes: true, attributeFilter: ["contenteditable"] });
-    return () => observer.disconnect();
-  }, [editor]);
+    if (!isEditable) {
+      setEditing(false);
+    }
+  }, [isEditable]);
 
   useEffect(() => {
     if (!editing || !isEditable) {
@@ -182,25 +175,17 @@ function MathBlockView(props: NodeViewProps) {
   const latex = String(node.attrs.latex ?? "");
   const [editing, setEditing] = useState(() => !latex && editor.isEditable);
   const [draft, setDraft] = useState(latex);
-  const [isEditable, setIsEditable] = useState(editor.isEditable);
+  const isEditable = useEditorEditable(editor);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
   useEffect(() => {
-    const syncEditable = () => {
-      const next = editor.isEditable;
-      setIsEditable((prev) => (prev === next ? prev : next));
-      if (!next) {
-        setEditing(false);
-      }
-    };
-    syncEditable();
-    const observer = new MutationObserver(syncEditable);
-    observer.observe(editor.view.dom, { attributes: true, attributeFilter: ["contenteditable"] });
-    return () => observer.disconnect();
-  }, [editor]);
+    if (!isEditable) {
+      setEditing(false);
+    }
+  }, [isEditable]);
 
   useEffect(() => {
     if (!editing || !isEditable) {

@@ -3,6 +3,7 @@ import { mergeAttributes, Node } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
 import { Code, Download, Edit3, ExternalLink, Maximize2, Upload, Workflow, X } from "lucide-react";
 import { saveDrawioDiagram } from "../api";
+import { useEditorEditable } from "./useEditorEditable";
 
 const DEFAULT_DRAWIO_EMBED_URL =
   ((import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_DRAWIO_URL)?.trim() ||
@@ -69,23 +70,13 @@ function DrawioBlockView(props: NodeViewProps) {
   const [saving, setSaving] = useState(false);
   const [embedReady, setEmbedReady] = useState(false);
   const [embedTimedOut, setEmbedTimedOut] = useState(false);
-  const [isEditable, setIsEditable] = useState(editor.isEditable);
+  const isEditable = useEditorEditable(editor);
 
   useEffect(() => {
-    const syncEditable = () => {
-      const next = editor.isEditable;
-      setIsEditable((prev) => (prev === next ? prev : next));
-      if (!next) {
-        setModalOpen(false);
-      }
-    };
-    syncEditable();
-    const observer = new MutationObserver(syncEditable);
-    observer.observe(editor.view.dom, { attributes: true, attributeFilter: ["contenteditable"] });
-    return () => {
-      observer.disconnect();
-    };
-  }, [editor]);
+    if (!isEditable) {
+      setModalOpen(false);
+    }
+  }, [isEditable]);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const pendingXmlRef = useRef(xml);

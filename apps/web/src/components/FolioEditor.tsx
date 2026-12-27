@@ -467,7 +467,8 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
     const protocol = window.location.protocol === "https:" ? "wss" : "ws";
     const wsBaseUrl = `${protocol}://${window.location.host}/collab`;
     const provider = new WebsocketProvider(wsBaseUrl, docId, ydoc, {
-      connect: typeof navigator === "undefined" ? true : navigator.onLine
+      connect: typeof navigator === "undefined" ? true : navigator.onLine,
+      disableBc: true
     });
     provider.awareness.setLocalStateField("user", {
       name: currentUserRef.current.name,
@@ -627,6 +628,7 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
   }, [collabEnabled, docId, docRevisionKey, onCollabStatusChange]);
 
   const editorOptions = useMemo(() => ({
+      shouldRerenderOnTransaction: false,
       extensions: [
         StarterKit.configure({
           heading: { levels: [1, 2, 3, 4] },
@@ -852,7 +854,10 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
           return false;
         }
       },
-      onUpdate: ({ editor: activeEditor, transaction }: { editor: Editor; transaction: { getMeta: (key: string) => unknown } }) => {
+      onUpdate: ({ editor: activeEditor, transaction }: { editor: Editor; transaction: { docChanged?: boolean; getMeta: (key: string) => unknown } }) => {
+        if (!transaction?.docChanged) {
+          return;
+        }
         const isCollabSync = Boolean(
           transaction?.getMeta("y-sync$") || transaction?.getMeta("y-sync")
         );
@@ -1025,7 +1030,7 @@ export const FolioEditor = forwardRef<FolioEditorHandle, FolioEditorProps>(funct
     if (!editor) {
       return;
     }
-    editor.setEditable(mode === "edit");
+    editor.setEditable(mode === "edit", false);
     if (mode === "read") {
       clearTableResizeHandle(editor);
     }

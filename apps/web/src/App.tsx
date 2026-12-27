@@ -418,10 +418,10 @@ function FolioWorkspace() {
   }, [activeDoc, canEditActiveDoc]);
 
   useEffect(() => {
-    if (!canEditActiveDoc && mode === "edit") {
+    if (((activeDoc && !canEditActiveDoc) || activeView === "denied") && mode === "edit") {
       setMode("read");
     }
-  }, [canEditActiveDoc, mode]);
+  }, [activeDoc, activeView, canEditActiveDoc, mode]);
 
   useEffect(() => {
     if (activeView === "home" && spaceHome) {
@@ -1436,6 +1436,14 @@ function FolioWorkspace() {
     }
   };
 
+  const collabCurrentUser = useMemo(
+    () => ({
+      name: currentActor.displayName,
+      color: currentActor.color
+    }),
+    [currentActor.displayName, currentActor.color]
+  );
+
   const visiblePeers = useMemo(() => {
     if (collabStatus.peers.length > 0) {
       return collabStatus.peers;
@@ -1480,10 +1488,33 @@ function FolioWorkspace() {
 
       if (status.connected && status.synced) {
         if (status.reason === "initial-sync") {
-          // 首次握手同步完成：若握手前抢先输入已并入 Y.Doc，直接清理临时预同步草稿，不弹恢复弹窗
+          // 首次握手同步完成：仅当本机临时草稿已被当前协同正文覆盖（或已标为已同步）时清理，避免误删历史未恢复的离线草稿
           if ((status.preSyncMerged || hasLocalDraftWrittenRef.current) && activeDocIdRef.current) {
-            void removeLocalDraft(activeDocIdRef.current);
-            setRecoverableDraft(null);
+            const targetDocId = activeDocIdRef.current;
+            void loadLocalDraft(targetDocId).then((draft) => {
+              if (!draft || draft.synced) {
+                void removeLocalDraft(targetDocId);
+                if (activeDocIdRef.current === targetDocId) {
+                  setRecoverableDraft(null);
+                }
+                return;
+              }
+              const live = editorHandleRef.current?.getLatestJSON() ?? latestContentRef.current;
+              if (
+                live &&
+                shouldDiscardLocalDraft(draft, {
+                  title: latestTitleRef.current,
+                  content: live
+                })
+              ) {
+                void removeLocalDraft(targetDocId);
+                if (activeDocIdRef.current === targetDocId) {
+                  setRecoverableDraft(null);
+                }
+              } else if (activeDocIdRef.current === targetDocId) {
+                setRecoverableDraft(draft);
+              }
+            });
             if (!hasPendingSaveTimer()) {
               hasUnsavedChangesRef.current = false;
             }
@@ -1644,6 +1675,88 @@ function FolioWorkspace() {
     },
     [hasUnsavedChangesRef, loadDocument, refreshTree, removeLocalDraft, showToast]
   );
+
+  const handleRequestEditMode = useCallback(() => {
+    setMode("edit");
+  }, []);
+
+  const handleFocusTitleFromStart = useCallback(() => {
+    const input = titleInputRef.current;
+    if (!input) return;
+    input.focus();
+    const len = input.value.length;
+    input.setSelectionRange(len, len);
+  }, []);
+
+  const handleEditorNotice = useCallback(
+    (message: string) => {
+      showToast(message);
+    },
+    [showToast]
+  );
+
+  const handleEditorContentChange = useCallback(
+    (
+      nextContent: ProseMirrorNode,
+      meta: { collabMode: boolean; collabSynced: boolean; isLocalEdit?: boolean }
+    ) => {
+      const targetDocId = activeDocIdRef.current;
+      if (!targetDocId) return;
+      latestContentRef.current = nextContent;
+      if (meta.collabMode && meta.collabSynced && navigator.onLine) {
+        if (!hasPendingSaveTimer()) {
+          hasUnsavedChangesRef.current = false;
+          setSaveState("saved");
+        }
+        setLastSavedAt(
+          new Date().toLocaleTimeString("zh-CN", {
+            hour: "2-digit",
+            minute: "2-digit"
+          })
+        );
+        if (meta.isLocalEdit) {
+          const nowIso = new Date().toISOString();
+          const actorId = activeUserRef.current.id;
+          setActiveDoc((prev) =>
+            prev && prev.meta.id === targetDocId
+              ? {
+                  ...prev,
+                  meta: { ...prev.meta, updatedAt: nowIso, updatedBy: actorId }
+                }
+              : prev
+          );
+        }
+        return;
+      }
+      scheduleSave(targetDocId, {
+        localOnly: meta.collabMode && !meta.collabSynced
+      });
+    },
+    [hasPendingSaveTimer, hasUnsavedChangesRef, scheduleSave, setLastSavedAt, setSaveState]
+  );
+
+  const handleNavigateDocFromEditor = useCallback(
+    (targetId: string) => {
+      const matched = allDocs.find((d) => d.id === targetId);
+      const ref = matched?.docNumber ? String(matched.docNumber) : encodeURIComponent(targetId);
+      window.open(`/page/${ref}`, "_blank", "noopener,noreferrer");
+    },
+    [allDocs]
+  );
+
+  const handleRequestCommentFromEditor = useCallback(
+    (draft: PendingCommentDraft) => {
+      if (!canCommentActiveDoc) return;
+      setPendingComment(draft);
+      setRailTab("comments");
+      setRightRailOpen(true);
+    },
+    [canCommentActiveDoc]
+  );
+
+  const handleEditorError = useCallback((message: string) => {
+    setErrorMessage(message);
+  }, []);
 
   const openRailTab = (tab: "outline" | "comments" | "history") => {
     if (tab === "outline") {
@@ -2201,59 +2314,22 @@ function FolioWorkspace() {
                   mode={mode}
                   canEdit={canEditActiveDoc}
                   canComment={canCommentActiveDoc}
-                  onRequestEditMode={() => setMode("edit")}
+                  onRequestEditMode={handleRequestEditMode}
                   collabEnabled={canEditActiveDoc}
-                  currentUser={{ name: currentActor.displayName, color: currentActor.color }}
+                  currentUser={collabCurrentUser}
                   initialContent={activeDoc.content}
                   initialTitle={activeDoc.meta.title}
                   onRemoteTitleChange={handleRemoteTitleChange}
                   onRemoteCommentsUpdated={handleRemoteCommentsUpdated}
-                  onFocusTitleFromStart={() => {
-                    const input = titleInputRef.current;
-                    if (!input) return;
-                    input.focus();
-                    const len = input.value.length;
-                    input.setSelectionRange(len, len);
-                  }}
+                  onFocusTitleFromStart={handleFocusTitleFromStart}
                   allDocs={allDocs}
                   treeItems={treeItems}
                   comments={comments}
                   activeCommentId={activeCommentId}
                   onSelectCommentThread={handleSelectCommentFromBody}
                   onCommentAnchorStatusesChange={setCommentAnchorStatuses}
-                  onNotice={(message) => {
-                    showToast(message);
-                  }}
-                  onContentChange={(nextContent, meta) => {
-                    latestContentRef.current = nextContent;
-                    if (meta.collabMode && meta.collabSynced && navigator.onLine) {
-                      if (!hasPendingSaveTimer()) {
-                        hasUnsavedChangesRef.current = false;
-                        setSaveState("saved");
-                      }
-                      setLastSavedAt(
-                        new Date().toLocaleTimeString("zh-CN", {
-                          hour: "2-digit",
-                          minute: "2-digit"
-                        })
-                      );
-                      if (meta.isLocalEdit) {
-                        const nowIso = new Date().toISOString();
-                        setActiveDoc((prev) =>
-                          prev && prev.meta.id === activeDoc.meta.id
-                            ? {
-                                ...prev,
-                                meta: { ...prev.meta, updatedAt: nowIso, updatedBy: currentActor.id }
-                              }
-                            : prev
-                        );
-                      }
-                      return;
-                    }
-                    scheduleSave(activeDoc.meta.id, {
-                      localOnly: meta.collabMode && !meta.collabSynced
-                    });
-                  }}
+                  onNotice={handleEditorNotice}
+                  onContentChange={handleEditorContentChange}
                   onOutlineChange={handleOutlineChange}
                   onEditorReady={handleEditorReady}
                   onUploadingChange={setUploadingAsset}
@@ -2261,18 +2337,9 @@ function FolioWorkspace() {
                   onCollabStatusChange={handleCollabStatusChange}
                   onCollabRevoked={handleCollabRevoked}
                   onPreviewImage={handleOpenImagePreview}
-                  onNavigateDoc={(targetId) => {
-                    const matched = allDocs.find((d) => d.id === targetId);
-                    const ref = matched?.docNumber ? String(matched.docNumber) : encodeURIComponent(targetId);
-                    window.open(`/page/${ref}`, "_blank", "noopener,noreferrer");
-                  }}
-                  onRequestComment={(draft) => {
-                    if (!canCommentActiveDoc) return;
-                    setPendingComment(draft);
-                    setRailTab("comments");
-                    setRightRailOpen(true);
-                  }}
-                  onError={(message) => setErrorMessage(message)}
+                  onNavigateDoc={handleNavigateDocFromEditor}
+                  onRequestComment={handleRequestCommentFromEditor}
+                  onError={handleEditorError}
                 />
               </div>
             ) : (

@@ -5,6 +5,7 @@ import { Check, Copy, Crop, Maximize2, MessageSquareText, MoveHorizontal } from 
 import { ImageCropModal } from "../components/ImageCropModal";
 import { uploadDocAsset } from "../api";
 import { copyTextWithFallback } from "../utils/clipboard";
+import { useEditorEditable } from "./useEditorEditable";
 
 export interface InlineImageOptions {
   getDocId?: () => string;
@@ -29,7 +30,7 @@ function InlineImageView(props: NodeViewProps) {
   const [captionDraft, setCaptionDraft] = useState(caption);
   const [cropOpen, setCropOpen] = useState(false);
   const [copiedImg, setCopiedImg] = useState(false);
-  const [isEditable, setIsEditable] = useState(editor.isEditable);
+  const isEditable = useEditorEditable(editor);
   const nodePosRef = useRef<number | undefined>(undefined);
   nodePosRef.current = typeof props.getPos === "function" ? props.getPos() : undefined;
 
@@ -67,21 +68,11 @@ function InlineImageView(props: NodeViewProps) {
   }, [node.attrs.caption]);
 
   useEffect(() => {
-    const syncEditable = () => {
-      const next = editor.isEditable;
-      setIsEditable((prev) => (prev === next ? prev : next));
-      if (!next) {
-        setEditingCaption(false);
-        setCropOpen(false);
-      }
-    };
-    syncEditable();
-    const observer = new MutationObserver(syncEditable);
-    observer.observe(editor.view.dom, { attributes: true, attributeFilter: ["contenteditable"] });
-    return () => {
-      observer.disconnect();
-    };
-  }, [editor]);
+    if (!isEditable) {
+      setEditingCaption(false);
+      setCropOpen(false);
+    }
+  }, [isEditable]);
 
   const handleResizeStart = (event: React.MouseEvent<HTMLSpanElement>, side: "left" | "right") => {
     if (!editor.isEditable) {

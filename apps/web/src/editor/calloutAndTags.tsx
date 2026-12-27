@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { mergeAttributes, Node } from "@tiptap/core";
 import {
   NodeViewContent,
@@ -7,6 +7,7 @@ import {
   type NodeViewProps
 } from "@tiptap/react";
 import { AlertTriangle, CheckCircle2, Info, Sparkles, Tag } from "lucide-react";
+import { useEditorEditable } from "./useEditorEditable";
 
 const CALLOUT_VARIANTS = [
   { id: "info", label: "信息", Icon: Info },
@@ -18,18 +19,7 @@ const CALLOUT_VARIANTS = [
 function CalloutView(props: NodeViewProps) {
   const { node, updateAttributes, editor } = props;
   const variant = String(node.attrs.variant ?? "info");
-  const [isEditable, setIsEditable] = useState(editor.isEditable);
-
-  useEffect(() => {
-    const syncEditable = () =>
-      setIsEditable((prev) => (prev === editor.isEditable ? prev : editor.isEditable));
-    syncEditable();
-    const observer = new MutationObserver(syncEditable);
-    observer.observe(editor.view.dom, { attributes: true, attributeFilter: ["contenteditable"] });
-    return () => {
-      observer.disconnect();
-    };
-  }, [editor]);
+  const isEditable = useEditorEditable(editor);
   const current =
     CALLOUT_VARIANTS.find((item) => item.id === variant) ?? CALLOUT_VARIANTS[0];
   const Icon = current.Icon;

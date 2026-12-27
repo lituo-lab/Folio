@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { mergeAttributes, Node } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
 import { GripHorizontal } from "lucide-react";
+import { useEditorEditable } from "./useEditorEditable";
 
 const VIDEO_DRAG_MIME = "application/x-folio-video-pos";
 const videoDragDropKey = new PluginKey("folioVideoDragDrop");
@@ -15,16 +16,7 @@ function VideoBlockView(props: NodeViewProps) {
   const width = typeof node.attrs.width === "number" ? node.attrs.width : null;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [resizingWidth, setResizingWidth] = useState<number | null>(null);
-  const [isEditable, setIsEditable] = useState(editor.isEditable);
-
-  useEffect(() => {
-    const syncEditable = () =>
-      setIsEditable((prev) => (prev === editor.isEditable ? prev : editor.isEditable));
-    syncEditable();
-    const observer = new MutationObserver(syncEditable);
-    observer.observe(editor.view.dom, { attributes: true, attributeFilter: ["contenteditable"] });
-    return () => observer.disconnect();
-  }, [editor]);
+  const isEditable = useEditorEditable(editor);
 
   const handleResizeStart = (event: React.MouseEvent<HTMLSpanElement>) => {
     if (!editor.isEditable) return;
