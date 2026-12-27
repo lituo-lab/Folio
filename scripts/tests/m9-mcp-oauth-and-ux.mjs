@@ -929,6 +929,53 @@ async function main() {
                 { type: "mathInline", attrs: { latex: "a^2+b^2" } },
                 { type: "text", text: " INLINE_MATH_TAIL" }
               ]
+            },
+            {
+              type: "table",
+              content: [
+                {
+                  type: "tableRow",
+                  content: [160, 160, 160, 160, 160, 160].map((w, idx) => ({
+                    type: "tableHeader",
+                    attrs: { colwidth: [w] },
+                    content: [{ type: "paragraph", content: [{ type: "text", text: `6列${idx + 1}` }] }]
+                  }))
+                },
+                {
+                  type: "tableRow",
+                  content: [160, 160, 160, 160, 160, 160].map((w, idx) => ({
+                    type: "tableCell",
+                    attrs: { colwidth: [w] },
+                    content: [{ type: "paragraph", content: [{ type: "text", text: `V${idx + 1}` }] }]
+                  }))
+                }
+              ]
+            },
+            {
+              type: "table",
+              content: [
+                {
+                  type: "tableRow",
+                  content: [250, 250, 250, 250, 250, 250].map((w, idx) => ({
+                    type: "tableHeader",
+                    attrs: { colwidth: [w] },
+                    content: [{ type: "paragraph", content: [{ type: "text", text: `宽列${idx + 1}` }] }]
+                  }))
+                }
+              ]
+            },
+            {
+              type: "table",
+              content: [
+                {
+                  type: "tableRow",
+                  content: [180, 180].map((w, idx) => ({
+                    type: "tableHeader",
+                    attrs: { colwidth: [w] },
+                    content: [{ type: "paragraph", content: [{ type: "text", text: `窄${idx + 1}` }] }]
+                  }))
+                }
+              ]
             }
           ]
         }
@@ -936,10 +983,38 @@ async function main() {
     }, adminToken)).json;
     assert(richDoc?.meta?.id && richDoc?.meta?.docNumber, `create richDoc failed: ${JSON.stringify(richDoc)}`);
 
+    const waitForFreshLoad = async (url, selector) => {
+      await chrome.cdp.eval(`window.__m9NavMark = true`).catch(() => {});
+      await chrome.cdp.send("Page.navigate", { url });
+      for (let i = 0; i < 80; i += 1) {
+        await sleep(80);
+        try {
+          const ready = await chrome.cdp.eval(`!window.__m9NavMark && Boolean(document.querySelector(${JSON.stringify(selector)}))`);
+          if (ready) return;
+        } catch {
+          // Ignore transient execution context destroy during navigation
+        }
+      }
+      throw new Error(`Timeout waiting for fresh navigation to ${url} (${selector})`);
+    };
+
+    const reloadAndWait = async (selector) => {
+      await chrome.cdp.eval(`window.__m9ReloadMark = true`).catch(() => {});
+      await chrome.cdp.send("Page.reload", { ignoreCache: false });
+      for (let i = 0; i < 80; i += 1) {
+        await sleep(80);
+        try {
+          const ready = await chrome.cdp.eval(`!window.__m9ReloadMark && Boolean(document.querySelector(${JSON.stringify(selector)}))`);
+          if (ready) return;
+        } catch {
+          // Ignore transient execution context destroy during reload
+        }
+      }
+      throw new Error(`Timeout waiting for reload (${selector})`);
+    };
+
     const directEditUrl = `${baseUrl}/page/${richDoc.meta.docNumber}?mode=edit`;
-    await chrome.cdp.send("Page.navigate", { url: directEditUrl });
-    await waitForSelector(chrome.cdp, ".doc-title-input");
-    await waitForSelector(chrome.cdp, '.ProseMirror[contenteditable="true"]');
+    await waitForFreshLoad(directEditUrl, '.ProseMirror[contenteditable="true"]');
     await sleep(500);
     const directNavState = await chrome.cdp.eval(`({
       pathname: window.location.pathname,
@@ -957,9 +1032,7 @@ async function main() {
       `direct ?mode=edit nav failed: ${JSON.stringify(directNavState)}`
     );
 
-    await chrome.cdp.send("Page.reload", { ignoreCache: false });
-    await waitForSelector(chrome.cdp, ".doc-title-input");
-    await waitForSelector(chrome.cdp, '.ProseMirror[contenteditable="true"]');
+    await reloadAndWait('.ProseMirror[contenteditable="true"]');
     await sleep(500);
     const reloadEditState = await chrome.cdp.eval(`({
       search: window.location.search,
@@ -1150,8 +1223,7 @@ async function main() {
         body: JSON.stringify({ username: "bob", password: "bobpassword" })
       });
     })()`);
-    await chrome.cdp.send("Page.navigate", { url: directEditUrl });
-    await waitForSelector(chrome.cdp, ".doc-title-readonly");
+    await waitForFreshLoad(directEditUrl, ".doc-title-readonly");
     await sleep(400);
     const viewerEditCheck = await chrome.cdp.eval(`({
       search: window.location.search,
@@ -1166,7 +1238,61 @@ async function main() {
         viewerEditCheck.editable === "false",
       `viewer ?mode=edit was not downgraded cleanly: ${JSON.stringify(viewerEditCheck)}`
     );
-    console.log("M9-10. Shared NodeView editable hook, rapid edit switching & viewer ?mode=edit downgrade OK");
+
+    await chrome.cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false
+    });
+    await sleep(200);
+    const layoutPolishCheck = await chrome.cdp.eval(`(() => {
+      const metaEl = document.querySelector(".doc-read-meta");
+      const metaStyle = metaEl ? getComputedStyle(metaEl) : null;
+      const wrappers = Array.from(document.querySelectorAll(".ProseMirror .tableWrapper"));
+      const tables = wrappers.map((w) => {
+        const t = w.querySelector("table");
+        return {
+          inlineWidth: t?.style.width || "",
+          cols: t?.querySelectorAll("colgroup > col").length ?? 0,
+          tableW: t ? Math.round(t.getBoundingClientRect().width) : 0,
+          wrapperClientW: w.clientWidth,
+          wrapperScrollW: w.scrollWidth
+        };
+      });
+      return {
+        metaFontSize: metaStyle?.fontSize ?? null,
+        metaColor: metaStyle?.color ?? null,
+        tables
+      };
+    })()`);
+    assert(
+      layoutPolishCheck.metaFontSize === "12px" &&
+        layoutPolishCheck.metaColor === "rgba(0, 0, 0, 0.48)",
+      `unexpected .doc-read-meta style: ${JSON.stringify(layoutPolishCheck)}`
+    );
+    assert(layoutPolishCheck.tables.length === 3, `expected 3 tables in richDoc: ${JSON.stringify(layoutPolishCheck)}`);
+    const [sixCol960, sixCol1500, twoCol360] = layoutPolishCheck.tables;
+    assert(
+      sixCol960.cols === 6 &&
+        sixCol960.inlineWidth === "960px" &&
+        sixCol960.tableW > 960 &&
+        Math.abs(sixCol960.tableW - sixCol960.wrapperClientW) <= 4,
+      `6-col 960px table did not fill wide container cleanly: ${JSON.stringify(sixCol960)}`
+    );
+    assert(
+      sixCol1500.cols === 6 &&
+        sixCol1500.tableW >= 1498 &&
+        sixCol1500.wrapperScrollW > sixCol1500.wrapperClientW,
+      `6-col 1500px table lost horizontal overflow scroll: ${JSON.stringify(sixCol1500)}`
+    );
+    assert(
+      twoCol360.cols === 2 &&
+        twoCol360.tableW <= 362 &&
+        twoCol360.tableW < twoCol360.wrapperClientW - 100,
+      `2-col 360px table was unexpectedly forced to 100% width: ${JSON.stringify(twoCol360)}`
+    );
+    console.log("M9-10. Shared NodeView editable hook, rapid edit switching, viewer ?mode=edit downgrade, 4+ col table fill & .doc-read-meta polish OK");
 
     console.log("\nALL M9 REMOTE MCP, OAUTH & UX GATES PASSED.");
   } finally {

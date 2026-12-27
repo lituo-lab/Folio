@@ -618,6 +618,11 @@ body,
   width: 100%;
 }
 
+/* 4 列及以上的旧版定宽表格在宽屏容器下至少铺满正文宽度，避免右侧大面积留白；超宽表格仍保持横向滚动 */
+.folio-prosemirror .ProseMirror table:has(> colgroup > col:nth-child(4), > tbody > tr:first-child > :nth-child(4)) {
+  min-width: 100%;
+}
+
 .folio-prosemirror .ProseMirror th,
 .folio-prosemirror .ProseMirror td {
   border: 1px solid #e2e5ec;
