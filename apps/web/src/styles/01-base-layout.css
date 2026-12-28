@@ -394,6 +394,10 @@ body,
   color: var(--text-primary);
 }
 
+.folio-prosemirror .ProseMirror > :first-child:not(.tableWrapper) {
+  margin-top: 0;
+}
+
 .folio-prosemirror {
   position: relative;
 }

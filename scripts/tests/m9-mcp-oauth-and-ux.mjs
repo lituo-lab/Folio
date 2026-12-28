@@ -1358,6 +1358,12 @@ async function main() {
         freezeReport.trail.length >= 2,
       `Worker watchdog did not report simulated 3.1s freeze: ${JSON.stringify(diagListRes.json)}`
     );
+    const diagDiskPath = path.join(wsDir, "logs", "client-diag.jsonl");
+    assert(
+      fs.existsSync(diagDiskPath) &&
+        fs.readFileSync(diagDiskPath, "utf8").includes("main-thread-freeze"),
+      `expected persisted diagnostic JSONL at ${diagDiskPath}`
+    );
     console.log("M9-11. Backspace body-start -> title end & Worker main-thread freeze blackbox OK");
 
     assert(pageExceptions.length === 0, `unexpected browser exceptions: ${JSON.stringify(pageExceptions)}`);
@@ -1449,6 +1455,43 @@ async function main() {
       `2-col 360px table was unexpectedly forced to 100% width: ${JSON.stringify(twoCol360)}`
     );
     console.log("M9-10. Shared NodeView editable hook, rapid edit switching, viewer ?mode=edit downgrade, free table width & .doc-read-meta polish OK");
+
+    // Verify first-child heading resets top margin while subsequent headings preserve 30px breathing room (Chrome session is logged in as bob)
+    const headingFirstDoc = (await api(baseUrl, "/api/docs", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "首行章节标题紧凑测试",
+        content: {
+          type: "doc",
+          content: [
+            { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "一、首章紧凑" }] },
+            { type: "paragraph", content: [{ type: "text", text: "章节正文" }] },
+            { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "二、后续章节" }] }
+          ]
+        }
+      })
+    }, bobToken)).json;
+    assert(headingFirstDoc?.meta?.docNumber, `create headingFirstDoc failed: ${JSON.stringify(headingFirstDoc)}`);
+    await waitForFreshLoad(`${baseUrl}/page/${headingFirstDoc.meta.docNumber}`, ".doc-title-readonly");
+    await sleep(250);
+    const headingSpacing = await chrome.cdp.eval(`(() => {
+      const firstH2 = document.querySelector(".ProseMirror > h2:first-child");
+      const allH2 = Array.from(document.querySelectorAll(".ProseMirror > h2"));
+      const secondH2 = allH2[1] || null;
+      const metaEl = document.querySelector(".doc-read-meta");
+      return {
+        firstH2Mt: firstH2 ? getComputedStyle(firstH2).marginTop : null,
+        secondH2Mt: secondH2 ? getComputedStyle(secondH2).marginTop : null,
+        metaMb: metaEl ? getComputedStyle(metaEl).marginBottom : null
+      };
+    })()`);
+    assert(
+      headingSpacing.firstH2Mt === "0px" &&
+        headingSpacing.secondH2Mt === "30px" &&
+        headingSpacing.metaMb === "18px",
+      `unexpected heading top margin spacing: ${JSON.stringify(headingSpacing)}`
+    );
+    console.log("M9-12. First-child ProseMirror margin-top reset & subsequent heading margin preserved OK");
 
     console.log("\nALL M9 REMOTE MCP, OAUTH & UX GATES PASSED.");
   } finally {

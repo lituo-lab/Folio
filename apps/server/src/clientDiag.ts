@@ -1,8 +1,19 @@
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync
+} from "node:fs";
+import path from "node:path";
+
 export type ClientDiagKind =
   | "main-thread-freeze"
   | "main-thread-longtask"
   | "main-thread-recovered"
-  | "client-error";
+  | "client-error"
+  | "server-error";
 
 export interface ClientDiagEntry {
   receivedAt: string;
@@ -22,9 +33,14 @@ export interface ClientDiagEntry {
 const MAX_STORED_EVENTS = 40;
 const RATE_WINDOW_MS = 60_000;
 const MAX_EVENTS_PER_WINDOW = 15;
+const DEFAULT_MAX_FILE_BYTES = 2 * 1024 * 1024;
 
-const recentEvents: ClientDiagEntry[] = [];
+let recentEvents: ClientDiagEntry[] = [];
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+let diagLogPath: string | null = null;
+let diagRotatedPath: string | null = null;
+let diagMaxBytes = DEFAULT_MAX_FILE_BYTES;
 
 function clipStr(value: unknown, maxLen: number): string {
   if (typeof value !== "string") return "";
@@ -35,6 +51,57 @@ function clipNum(value: unknown, max: number): number {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n) || n < 0) return 0;
   return Math.min(Math.round(n * 10) / 10, max);
+}
+
+function parseJsonlFile(filePath: string): ClientDiagEntry[] {
+  if (!existsSync(filePath)) return [];
+  try {
+    const raw = readFileSync(filePath, "utf8");
+    const parsed: ClientDiagEntry[] = [];
+    for (const line of raw.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const obj = JSON.parse(trimmed) as ClientDiagEntry;
+        if (obj && typeof obj === "object" && typeof obj.receivedAt === "string") {
+          parsed.push(obj);
+        }
+      } catch {
+        // skip corrupted partial line
+      }
+    }
+    return parsed;
+  } catch {
+    return [];
+  }
+}
+
+export function initClientDiagStore(
+  workspaceDir: string,
+  options?: { maxFileBytes?: number }
+): void {
+  const logsDir = path.join(workspaceDir, "logs");
+  mkdirSync(logsDir, { recursive: true });
+  diagLogPath = path.join(logsDir, "client-diag.jsonl");
+  diagRotatedPath = path.join(logsDir, "client-diag.jsonl.1");
+  diagMaxBytes =
+    typeof options?.maxFileBytes === "number" && options.maxFileBytes > 256
+      ? options.maxFileBytes
+      : DEFAULT_MAX_FILE_BYTES;
+
+  const combined = [
+    ...parseJsonlFile(diagRotatedPath),
+    ...parseJsonlFile(diagLogPath)
+  ];
+  recentEvents = combined.slice(-MAX_STORED_EVENTS);
+}
+
+export function resetClientDiagMemoryForTest(): void {
+  recentEvents = [];
+  rateBuckets.clear();
+  diagLogPath = null;
+  diagRotatedPath = null;
+  diagMaxBytes = DEFAULT_MAX_FILE_BYTES;
 }
 
 export function checkClientDiagRateLimit(key: string, now = Date.now()): boolean {
@@ -67,7 +134,8 @@ export function sanitizeClientDiagPayload(
     rawKind === "main-thread-freeze" ||
     rawKind === "main-thread-longtask" ||
     rawKind === "main-thread-recovered" ||
-    rawKind === "client-error"
+    rawKind === "client-error" ||
+    rawKind === "server-error"
       ? rawKind
       : "unknown";
 
@@ -97,6 +165,20 @@ export function recordClientDiagEntry(entry: ClientDiagEntry): void {
   recentEvents.push(entry);
   if (recentEvents.length > MAX_STORED_EVENTS) {
     recentEvents.splice(0, recentEvents.length - MAX_STORED_EVENTS);
+  }
+  if (!diagLogPath) return;
+  try {
+    const line = `${JSON.stringify(entry)}\n`;
+    const lineBytes = Buffer.byteLength(line, "utf8");
+    if (existsSync(diagLogPath)) {
+      const size = statSync(diagLogPath).size;
+      if (size + lineBytes > diagMaxBytes && diagRotatedPath) {
+        renameSync(diagLogPath, diagRotatedPath);
+      }
+    }
+    appendFileSync(diagLogPath, line, "utf8");
+  } catch {
+    // Do not let diagnostic disk I/O break request handling
   }
 }
 

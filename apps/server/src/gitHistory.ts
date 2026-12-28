@@ -11,6 +11,7 @@ const VALID_GIT_HASH = /^[0-9a-f]{7,40}$/i;
 const GIT_IGNORE_RULES = [
   ".trash/",
   ".backup-token",
+  "logs/",
   "*.tmp",
   ".DS_Store",
   "**/.DS_Store",

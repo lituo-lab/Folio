@@ -25,6 +25,7 @@ import { registerSpaceAndPermissionRoutes } from "./routes/spaceAndPermissionRou
 import { RevisionConflictError, WorkspaceStore } from "./workspaceStore.js";
 import {
   checkClientDiagRateLimit,
+  initClientDiagStore,
   listRecentClientDiagEntries,
   recordClientDiagEntry,
   sanitizeClientDiagPayload
@@ -48,6 +49,7 @@ await gitHistory.init();
 const authDb = new AuthDatabase(workspaceDir);
 authDb.ensureUserCredentials(await store.listUsers());
 authDb.ensureInviteCode();
+initClientDiagStore(workspaceDir);
 
 function ensureLocalBackupToken(wsRoot: string): string {
   const envToken = process.env.FOLIO_BACKUP_TOKEN?.trim();
@@ -1288,6 +1290,35 @@ app.setNotFoundHandler(async (request, reply) => {
   return reply.sendFile("index.html");
 });
 
+app.setErrorHandler((error, request, reply) => {
+  const fastifyErr = error as { statusCode?: number; message?: string; stack?: string };
+  const statusCode =
+    typeof fastifyErr?.statusCode === "number" && fastifyErr.statusCode >= 400
+      ? fastifyErr.statusCode
+      : 500;
+  if (statusCode < 500) {
+    return reply.code(statusCode).send({ error: fastifyErr?.message || "Request error" });
+  }
+  request.log.error({ err: error }, "Unhandled server route error");
+  const stackLines = (fastifyErr?.stack || String(error))
+    .split("\n")
+    .slice(0, 6)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  recordClientDiagEntry(
+    sanitizeClientDiagPayload(
+      {
+        kind: "server-error",
+        url: request.url,
+        lastPhase: `${request.method} ${request.url.split("?", 1)[0]}`,
+        trail: stackLines
+      },
+      { id: "server", username: "server" }
+    )
+  );
+  return reply.code(statusCode).send({ error: "Internal Server Error" });
+});
+
 await app.listen({ port, host });
 
 const sessionPruneTimer = setInterval(() => {
@@ -1298,6 +1329,21 @@ sessionPruneTimer.unref();
 
 process.on("unhandledRejection", (reason) => {
   app.log.error({ err: reason }, "Unhandled promise rejection");
+  const stackLines = (reason instanceof Error ? reason.stack || reason.message : String(reason))
+    .split("\n")
+    .slice(0, 6)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  recordClientDiagEntry(
+    sanitizeClientDiagPayload(
+      {
+        kind: "server-error",
+        lastPhase: "unhandledRejection",
+        trail: stackLines
+      },
+      { id: "server", username: "server" }
+    )
+  );
 });
 
 let shuttingDown = false;

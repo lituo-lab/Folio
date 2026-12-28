@@ -12,10 +12,13 @@ const PROJECT_DIR = path.resolve(__dirname, "..");
 const { AuthDatabase } = await import(path.join(PROJECT_DIR, "apps/server/dist/authDb.js"));
 const {
   checkClientDiagRateLimit,
+  initClientDiagStore,
   listRecentClientDiagEntries,
   recordClientDiagEntry,
+  resetClientDiagMemoryForTest,
   sanitizeClientDiagPayload
 } = await import(path.join(PROJECT_DIR, "apps/server/dist/clientDiag.js"));
+const { WorkspaceGitHistory } = await import(path.join(PROJECT_DIR, "apps/server/dist/gitHistory.js"));
 const { McpOAuthStore } = await import(path.join(PROJECT_DIR, "apps/server/dist/mcp/oauthStore.js"));
 const { WorkspaceStore } = await import(path.join(PROJECT_DIR, "apps/server/dist/workspaceStore.js"));
 const {
@@ -309,4 +312,46 @@ test("clientDiag sanitizes fields, bounds ring buffer, and enforces per-user rat
   }
   assert.equal(checkClientDiagRateLimit("rate_user", 100_000), false);
   assert.equal(checkClientDiagRateLimit("rate_user", 160_001), true);
+  resetClientDiagMemoryForTest();
+});
+
+test("clientDiag persists JSONL logs, rotates on size limit, reloads on startup, and is git-ignored", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "folio-unit-diag-"));
+  try {
+    const gitHistory = new WorkspaceGitHistory(tmpDir);
+    await gitHistory.init();
+    const gitignore = fs.readFileSync(path.join(tmpDir, ".gitignore"), "utf8");
+    assert.equal(gitignore.includes("\nlogs/\n"), true);
+
+    initClientDiagStore(tmpDir, { maxFileBytes: 450 });
+    for (let i = 0; i < 6; i += 1) {
+      recordClientDiagEntry(
+        sanitizeClientDiagPayload(
+          {
+            kind: "main-thread-freeze",
+            hungMs: 2600 + i,
+            lastPhase: `rot-${i}`,
+            docId: `doc_${i}`
+          },
+          { id: "admin", username: "admin" }
+        )
+      );
+    }
+    const logPath = path.join(tmpDir, "logs", "client-diag.jsonl");
+    const rotatedPath = path.join(tmpDir, "logs", "client-diag.jsonl.1");
+    assert.equal(fs.existsSync(logPath), true);
+    assert.equal(fs.existsSync(rotatedPath), true);
+    assert.equal(fs.statSync(logPath).size <= 450, true);
+
+    // Simulate process restart: clear RAM and reload from JSONL tail
+    resetClientDiagMemoryForTest();
+    assert.equal(listRecentClientDiagEntries().length, 0);
+    initClientDiagStore(tmpDir, { maxFileBytes: 450 });
+    const reloaded = listRecentClientDiagEntries();
+    assert.equal(reloaded.length >= 2, true);
+    assert.equal(reloaded[0].lastPhase, "rot-5");
+  } finally {
+    resetClientDiagMemoryForTest();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
