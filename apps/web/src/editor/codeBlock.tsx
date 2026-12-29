@@ -140,21 +140,9 @@ export const FolioCodeBlock = CodeBlockLowlight.extend<FolioCodeBlockOptions>({
       stopEvent: ({ event }) => {
         const target = event.target as HTMLElement | null;
         return Boolean(target?.closest(".code-block-header"));
-      },
-      ignoreMutation: ({ mutation }) => {
-        if (mutation.type === "selection") {
-          return false;
-        }
-        const target =
-          mutation.target instanceof HTMLElement
-            ? mutation.target
-            : mutation.target.parentElement;
-        // 只有落在可编辑 <code> 内容区内的变更才交由 ProseMirror 处理，其余外框/按钮/行号变动一律忽略防重建
-        if (target && target.closest("pre.code-block-pre > code")) {
-          return false;
-        }
-        return true;
       }
+      // 复用 Tiptap NodeView 原生 ignoreMutation：以 this.contentDOM ([data-node-view-content-react]) 为边界，
+      // 避免 React 挂载 NodeViewContent 到 <code> 时被 ProseMirror 误判为结构破坏并触发 recreateWrapper 微任务死循环
     });
   }
 }).configure({

@@ -355,3 +355,16 @@ test("clientDiag persists JSONL logs, rotates on size limit, reloads on startup,
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("formatDraftSavedTime shows time-only for today and adds date prefix for earlier days/years", async () => {
+  const { formatDraftSavedTime } = await import(path.join(PROJECT_DIR, "apps/web/src/utils/time.ts"));
+  const refNow = new Date(2026, 11, 29, 9, 40, 0).getTime();
+  const sameDay = new Date(2026, 11, 29, 8, 15, 9).toISOString();
+  const earlierThisYear = new Date(2026, 11, 24, 22, 43, 39).toISOString();
+  const previousYear = new Date(2025, 11, 24, 22, 43, 39).toISOString();
+
+  assert.equal(formatDraftSavedTime(sameDay, refNow), "08:15:09");
+  assert.equal(formatDraftSavedTime(earlierThisYear, refNow), "12/24 22:43:39");
+  assert.equal(formatDraftSavedTime(previousYear, refNow), "2025/12/24 22:43:39");
+  assert.equal(formatDraftSavedTime("invalid-date", refNow), "");
+});

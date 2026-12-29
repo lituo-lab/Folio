@@ -71,7 +71,7 @@ import {
   invalidateCachedDoc,
   setCachedDoc
 } from "./utils/docCache";
-import { formatRelativeUpdate } from "./utils/time";
+import { formatDraftSavedTime, formatRelativeUpdate } from "./utils/time";
 import {
   countDescendantDocsById,
   findBreadcrumbPath,
@@ -2047,9 +2047,8 @@ function FolioWorkspace() {
           </div>
         )}
         {recoverableDraft && activeDoc && recoverableDraft.docId === activeDoc.meta.id && (() => {
-          const savedTime = new Date(recoverableDraft.savedAt).toLocaleTimeString("zh-CN", {
-            hour12: false
-          });
+          const savedTime =
+            formatDraftSavedTime(recoverableDraft.savedAt) || "未知时间";
           const draftTitle = recoverableDraft.title.trim();
           const serverTitle = activeDoc.meta.title.trim();
           const details: string[] = [];

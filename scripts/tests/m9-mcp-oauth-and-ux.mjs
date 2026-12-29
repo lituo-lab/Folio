@@ -1493,6 +1493,184 @@ async function main() {
     );
     console.log("M9-12. First-child ProseMirror margin-top reset & subsequent heading margin preserved OK");
 
+    // M9-13: Cached switch back in edit mode on CodeBlock & ToggleBlock must not infinite-loop/freeze + cross-day draft banner shows date
+    const m913Exceptions = [];
+    const onM913Exception = (ev) => {
+      try {
+        const msg = JSON.parse(String(ev.data));
+        if (msg.method === "Runtime.exceptionThrown") {
+          m913Exceptions.push(msg.params?.exceptionDetails?.text || "exception");
+        }
+      } catch {}
+    };
+    chrome.cdp.ws.addEventListener("message", onM913Exception);
+
+    const cachedBlockDoc = (await api(baseUrl, "/api/docs", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "M9-13 代码折叠防卡死",
+        content: {
+          type: "doc",
+          content: [
+            { type: "paragraph", content: [{ type: "text", text: "BLOCK_DOC_INTRO" }] },
+            {
+              type: "codeBlock",
+              attrs: { language: "cpp", wrap: false, lineNumbers: true },
+              content: [{ type: "text", text: "int alpha = 1;\nint beta = 2;" }]
+            },
+            {
+              type: "toggleBlock",
+              attrs: { summary: "折叠区块标题", open: true },
+              content: [{ type: "paragraph", content: [{ type: "text", text: "TOGGLE_INNER_SEED" }] }]
+            }
+          ]
+        }
+      })
+    }, bobToken)).json;
+    const plainSwitchDoc = (await api(baseUrl, "/api/docs", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "M9-13 中转纯文本",
+        content: {
+          type: "doc",
+          content: [{ type: "paragraph", content: [{ type: "text", text: "PLAIN_SWITCH_SEED" }] }]
+        }
+      })
+    }, bobToken)).json;
+    assert(cachedBlockDoc?.meta?.docNumber && plainSwitchDoc?.meta?.docNumber, "create M9-13 docs failed");
+
+    await waitForFreshLoad(`${baseUrl}/page/${cachedBlockDoc.meta.docNumber}?mode=edit`, '.ProseMirror[contenteditable="true"]');
+    await waitForSelector(chrome.cdp, `.tree-scroll .tree-row[data-doc-id="${plainSwitchDoc.meta.id}"]`);
+    await sleep(400);
+
+    // Switch away to plainSwitchDoc in edit mode, then switch back to cachedBlockDoc (hits docCache with collab=false & isInitialized=false)
+    await chrome.cdp.eval(`document.querySelector('.tree-scroll .tree-row[data-doc-id="${plainSwitchDoc.meta.id}"]')?.click()`);
+    for (let i = 0; i < 40; i += 1) {
+      const text = await chrome.cdp.eval(`document.querySelector(".ProseMirror")?.textContent || ""`);
+      if (text.includes("PLAIN_SWITCH_SEED")) break;
+      await sleep(80);
+    }
+    await sleep(450);
+
+    await chrome.cdp.eval(`document.querySelector('.tree-scroll .tree-row[data-doc-id="${cachedBlockDoc.meta.id}"]')?.click()`);
+    await sleep(650);
+    const cachedReturnCheck = await Promise.race([
+      chrome.cdp.eval(`(() => {
+        const pm = document.querySelector(".ProseMirror");
+        return {
+          alive: true,
+          editable: pm?.getAttribute("contenteditable"),
+          hasCode: Boolean(pm?.querySelector(".folio-code-block pre code")),
+          hasToggle: Boolean(pm?.querySelector(".folio-toggle-block .toggle-body")),
+          text: pm?.textContent || ""
+        };
+      })()`),
+      sleep(2500).then(() => ({ alive: false }))
+    ]);
+    assert(
+      cachedReturnCheck.alive &&
+        cachedReturnCheck.editable === "true" &&
+        cachedReturnCheck.hasCode &&
+        cachedReturnCheck.hasToggle &&
+        cachedReturnCheck.text.includes("BLOCK_DOC_INTRO"),
+      `cached edit switch onto CodeBlock/ToggleBlock froze or failed: ${JSON.stringify(cachedReturnCheck)}`
+    );
+
+    // Verify editing inside CodeBlock and ToggleBlock + toggling chevron still works without freeze
+    await chrome.cdp.eval(`(() => {
+      const codeP = document.querySelector(".folio-code-block pre.code-block-pre code");
+      if (codeP) {
+        const range = document.createRange();
+        range.selectNodeContents(codeP);
+        range.collapse(false);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    })()`);
+    await chrome.cdp.send("Input.insertText", { text: "\nint gamma = 3;" });
+    await sleep(120);
+    await chrome.cdp.eval(`(() => {
+      const toggleP = document.querySelector(".folio-toggle-block .toggle-body p");
+      if (toggleP) {
+        const range = document.createRange();
+        range.selectNodeContents(toggleP);
+        range.collapse(false);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    })()`);
+    await chrome.cdp.send("Input.insertText", { text: "_EDITED" });
+    await sleep(150);
+    await chrome.cdp.eval(`document.querySelector(".folio-toggle-block .toggle-chevron-btn")?.click()`);
+    await sleep(120);
+    const nodeViewEditCheck = await chrome.cdp.eval(`(() => {
+      const json = document.querySelector(".ProseMirror")?.editor?.getJSON();
+      const body = document.querySelector(".ProseMirror")?.textContent || "";
+      const toggleHidden = getComputedStyle(document.querySelector(".folio-toggle-block .toggle-content")).display === "none";
+      return { body, toggleHidden, jsonStr: JSON.stringify(json || {}) };
+    })()`);
+    assert(
+      nodeViewEditCheck.body.includes("gamma = 3") &&
+        nodeViewEditCheck.body.includes("TOGGLE_INNER_SEED_EDITED") &&
+        nodeViewEditCheck.toggleHidden &&
+        nodeViewEditCheck.jsonStr.includes("gamma = 3"),
+      `CodeBlock/ToggleBlock live editing failed after cached mount: ${JSON.stringify(nodeViewEditCheck)}`
+    );
+
+    const postM913Diag = await api(baseUrl, "/api/admin/client-diag", {}, adminToken);
+    const bobFreeze = (postM913Diag.json?.items || []).find((item) => item.userId === bobUser.id);
+    assert(!bobFreeze, `unexpected freeze diagnostic reported for bob: ${JSON.stringify(bobFreeze)}`);
+
+    // Verify cross-day draft in recovery-banner includes date prefix alongside HH:mm:ss
+    await chrome.cdp.eval(`(async () => {
+      const req = indexedDB.open("folio_local_drafts", 1);
+      await new Promise((resolve, reject) => {
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("drafts")) {
+            db.createObjectStore("drafts", { keyPath: "docId" });
+          }
+        };
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction("drafts", "readwrite");
+          tx.objectStore("drafts").put({
+            docId: ${JSON.stringify(`${bobUser.id}::${plainSwitchDoc.meta.id}`)},
+            realDocId: ${JSON.stringify(plainSwitchDoc.meta.id)},
+            userId: ${JSON.stringify(bobUser.id)},
+            title: "M9-13 中转纯文本",
+            content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "OLD_DAY_DRAFT_BODY" }] }] },
+            baseRevision: 1,
+            savedAt: new Date(2025, 11, 24, 22, 43, 39).toISOString(),
+            synced: false
+          });
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onerror = () => { db.close(); reject(tx.error); };
+        };
+        req.onerror = () => reject(req.error);
+      });
+    })()`);
+    await chrome.cdp.eval(`document.querySelector('.tree-scroll .tree-row[data-doc-id="${plainSwitchDoc.meta.id}"]')?.click()`);
+    await waitForSelector(chrome.cdp, ".recovery-banner", 6000);
+    const oldDraftBanner = await chrome.cdp.eval(`(async () => {
+      const banner = document.querySelector(".recovery-banner");
+      const text = banner?.textContent || "";
+      const ignoreBtn = Array.from(banner?.querySelectorAll("button") || [])
+        .find((b) => b.textContent.includes("忽略草稿"));
+      ignoreBtn?.click();
+      await new Promise((r) => setTimeout(r, 150));
+      return { text, bannerStillOpen: Boolean(document.querySelector(".recovery-banner")) };
+    })()`);
+    assert(
+      oldDraftBanner.text.includes("2025/12/24 22:43:39") && !oldDraftBanner.bannerStillOpen,
+      `expected cross-day draft banner to display date+time and dismiss on click: ${JSON.stringify(oldDraftBanner)}`
+    );
+    assert(m913Exceptions.length === 0, `unexpected browser exceptions in M9-13: ${JSON.stringify(m913Exceptions)}`);
+    chrome.cdp.ws.removeEventListener("message", onM913Exception);
+    console.log("M9-13. Cached CodeBlock/ToggleBlock edit switching freeze guard & cross-day draft date OK");
+
     console.log("\nALL M9 REMOTE MCP, OAUTH & UX GATES PASSED.");
   } finally {
     try { chrome?.cdp.close(); } catch {}

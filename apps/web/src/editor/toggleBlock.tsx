@@ -127,20 +127,9 @@ export const ToggleBlock = Node.create({
       stopEvent: ({ event }) => {
         const target = event.target as HTMLElement | null;
         return Boolean(target?.closest(".toggle-summary-input, .toggle-chevron-btn"));
-      },
-      ignoreMutation: ({ mutation }) => {
-        if (mutation.type === "selection") {
-          return false;
-        }
-        const target =
-          mutation.target instanceof HTMLElement
-            ? mutation.target
-            : mutation.target.parentElement;
-        if (target && target.closest(".toggle-body")) {
-          return false;
-        }
-        return true;
       }
+      // 复用 Tiptap NodeView 原生 ignoreMutation：只响应 [data-node-view-content-react] 内部变更，
+      // 防止折叠头及 React 挂载 .toggle-body 内容容器触发 recreateWrapper 微任务死循环
     });
   }
 });
