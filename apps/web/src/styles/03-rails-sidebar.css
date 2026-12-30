@@ -997,7 +997,7 @@
   color: rgba(17, 25, 37, 0.32);
   font-family: var(--font-mono);
   font-size: 12.5px;
-  line-height: 1.65;
+  line-height: calc(13px * 1.55);
   text-align: right;
   user-select: none;
   flex-shrink: 0;
